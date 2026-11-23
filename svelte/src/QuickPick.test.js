@@ -33,12 +33,14 @@ describe('gym quick pick', () => {
     expect(parseFloat(kgBtns().at(-1).textContent)).toBe(50);
     expect(qa('.qp-r', bench())).toHaveLength(10); // heavy 4-6 → 1-10
     expect(q('.qp-head', bench()).textContent).toContain('Set 1');
+    expect(q('.qp', bench()).previousElementSibling.dataset.set).toBe('0'); // sits right under set 1
 
     tap(kgBtns().find((b) => parseFloat(b.textContent) === 40));
     tap(qa('.qp-r', bench())[5]); // 6 reps
     const day = '2026-11-16';
     expect(store.data.logs[day].gym['bench press'][0]).toMatchObject({ kg: '40', reps: '6' });
     expect(q('.qp-head', bench()).textContent).toContain('Set 2');
+    expect(q('.qp', bench()).previousElementSibling.dataset.set).toBe('1');
     expect(q('#rest')?.classList.contains('on') ?? true).toBe(true);
 
     // Custom weight

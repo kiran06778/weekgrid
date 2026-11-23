@@ -121,7 +121,7 @@
     gymWrite(s, ui.date, v.key, v.sets.length, 'reps', '');
     save();
     await tick();
-    document.querySelector(`.ex[data-ex="${CSS.escape(v.key)}"] .set:last-child input`)?.focus();
+    [...document.querySelectorAll(`.ex[data-ex="${CSS.escape(v.key)}"] .set`)].pop()?.querySelector('input')?.focus();
   }
 
   let nName = $state(''), nSets = $state(3), nReps = $state('10');
@@ -213,10 +213,8 @@
                     <button class="set-x" onclick={() => { deleteSet(s, ui.date, v.key, j); save(); }} aria-label="Remove set {j + 1}">✕</button>
                   {:else}<span></span>{/if}
                 </div>
-              {/each}
-            </div>
-            {#if open}
-              {@const aj = activeSet(v)}
+            {#if open && activeSet(v) === j}
+              {@const aj = j}
               {@const cur = v.sets[aj] || {}}
               {@const near = Number(hint(v, aj)) || 0}
               {@const rb = repButtons(v.target, v.unit)}
@@ -253,6 +251,8 @@
                 </div>
               </div>
             {/if}
+              {/each}
+            </div>
             <button class="btn add-set" onclick={() => addSet(v)}>+ Add a set</button>
             {#if ex.extra}<button class="btn danger del-ex" onclick={() => delEx(v.key)}>Remove this exercise</button>{/if}
           </div></div>

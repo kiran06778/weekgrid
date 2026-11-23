@@ -928,7 +928,7 @@ h2, .sheet-title {
 
 /* Quick pick: tap weight, then reps */
 .set.active .set-in { border-color: color-mix(in srgb, var(--c) 55%, var(--line)); }
-.qp { margin: 4px 0 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--c) 6%, var(--raise)); }
+.qp { margin: 2px 0 8px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--c) 6%, var(--raise)); }
 .qp-head { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
 .qp-head b { color: var(--text); }
 .qp-cols { display: grid; grid-template-columns: 112px 1fr; gap: 12px; align-items: start; }
@@ -952,3 +952,4 @@ h2, .sheet-title {
 .qp-r { aspect-ratio: 1; font-size: 16px; display: grid; place-items: center; }
 .qp-r.goal:not(.sel) { border-color: var(--mint); color: var(--mint); }
 .qp-note { margin-top: 8px; }
+.qp { animation: fold 0.3s var(--ease) both; }
