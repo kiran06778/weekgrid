@@ -5,7 +5,8 @@
   import { clock } from '../lib/stats.js';
   import {
     sheetCtx, exKey, parseReps, planned, setsFor, filled, lastSession, suggestion, exStatus, progress,
-    gymWrite, deleteSet, addExtra, removeExtra, knownExercises, gaps, restLen, packList, fmtKg, mmss, SLACK
+    gymWrite, deleteSet, addExtra, removeExtra, knownExercises, gaps, restLen, packList, fmtKg, mmss, SLACK,
+    hasModes, modeOf, setMode, repsFor, HEAVY_REST, repButtons, kgList, addCustomKg
   } from '../lib/gym.js';
   import { store, ui, save, say } from '../lib/store.svelte.js';
   import { sheet, closeGym, finishGym, startRest, openCardioFrom } from '../lib/gymui.svelte.js';
@@ -29,32 +30,91 @@
   // Everything one exercise row needs.
   function view(ex) {
     const key = exKey(ex.name);
-    const { target, unit } = parseReps(ex.reps);
-    const last = lastSession(s, key, ui.date);
-    const tip = suggestion(ex, last);
+    const mode = modeOf(s, ui.date, ex);
+    const repsNow = repsFor(ex, mode);
+    const { target, unit } = parseReps(repsNow);
+    const last = lastSession(s, key, ui.date, hasModes(ex) ? mode : null);
+    const tip = suggestion(ex, last, mode);
     return {
-      key, target, unit, last, tip,
+      key, mode, repsNow, target, unit, last, tip, modes: hasModes(ex),
       st: exStatus(s, ui.date, ex),
       sugKg: (tip && /^Try ([\d.]+) kg/.exec(tip)?.[1]) || '',
       lastKg: last ? Math.max(0, ...last.sets.map((x) => Number(x.kg) || 0)) : 0,
       sets: setsFor(s, ui.date, key, planned(ex))
     };
   }
+  function pickMode(v, mode) {
+    if (v.mode === mode) return;
+    setMode(s, ui.date, v.key, mode);
+    save();
+  }
+  // Heavy sets need longer to recover
+  const restFor = (v) => (v.mode === 'heavy' ? Math.max(restLen(s), HEAVY_REST) : restLen(s));
+
   const hint = (v, j) => String((j && v.sets[j - 1].kg) || v.sugKg || v.lastKg || '');
 
-  function kg(key, j, e) {
+  // Logging a set records which range it was done in, so next time compares like with like.
+  function pin(v) {
+    if (v.modes && !s.logs[ui.date]?.mode?.[v.key]) setMode(s, ui.date, v.key, v.mode);
+  }
+
+  function kg(v, j, e) {
     if (Number(e.currentTarget.value) < 0) e.currentTarget.value = '';
-    gymWrite(s, ui.date, key, j, 'kg', e.currentTarget.value);
+    gymWrite(s, ui.date, v.key, j, 'kg', e.currentTarget.value);
+    pin(v);
     save();
   }
   function reps(v, j, e) {
     const el = e.currentTarget;
     if (Number(el.value) < 0) el.value = '';
     gymWrite(s, ui.date, v.key, j, 'reps', el.value, { sesKey });
+    pin(v);
     // Typing reps with the weight left blank uses the weight suggested in the box
     const kgNow = s.logs[ui.date]?.gym?.[v.key]?.[j]?.kg;
     if (el.value !== '' && (kgNow === undefined || kgNow === '') && hint(v, j)) gymWrite(s, ui.date, v.key, j, 'kg', hint(v, j));
     save();
+  }
+
+  // ---- Quick pick: tap a weight, then tap reps ----
+  const kgs = $derived(kgList(s));
+  let pick = $state({}); // exercise key → set index being filled by the quick pick
+  let customKg = $state('');
+  function activeSet(v) {
+    const j = pick[v.key];
+    if (j !== undefined && j < v.sets.length) return j;
+    const free = v.sets.findIndex((x) => !filled(x));
+    return free === -1 ? v.sets.length - 1 : free;
+  }
+  function pickKg(v, j, w) {
+    gymWrite(s, ui.date, v.key, j, 'kg', String(w));
+    pick[v.key] = j;
+    pin(v);
+    save();
+  }
+  function pickReps(v, j, r) {
+    gymWrite(s, ui.date, v.key, j, 'reps', String(r), { sesKey });
+    const kgNow = s.logs[ui.date]?.gym?.[v.key]?.[j]?.kg;
+    if ((kgNow === undefined || kgNow === '') && hint(v, j)) gymWrite(s, ui.date, v.key, j, 'kg', hint(v, j));
+    pin(v);
+    save();
+    delete pick[v.key]; // move on to the next empty set
+    navigator.vibrate?.(15);
+    startRest(restFor(v));
+  }
+  function addKg(v, j) {
+    const n = addCustomKg(s, customKg);
+    if (n === null) { say('Type a weight above 0'); return; }
+    customKg = '';
+    pickKg(v, j, n);
+  }
+  // Keeps the chosen (or suggested) weight in view in the scrolling list
+  function centre(node) {
+    const go = () => {
+      const el = node.querySelector('.sel') || node.querySelector('.near');
+      if (el) node.scrollTop = el.offsetTop - node.clientHeight / 2 + el.offsetHeight / 2;
+    };
+    go();
+    return { update: go };
   }
 
   async function addSet(v) {
@@ -114,27 +174,40 @@
         {@const open = sheet.openEx === v.key}
         <div class="ex" class:open class:complete={v.st.done >= planned(ex)} data-ex={v.key} style:--i={i}>
           <button class="ex-head" onclick={() => (sheet.openEx = open ? null : v.key)} aria-expanded={open}>
-            <span class="ex-name">{ex.name}</span>
-            <span class="ex-plan">{ex.sets} × {ex.reps}</span>
+            <span class="ex-name">{ex.name}{#if v.mode === 'heavy'}<i class="ex-tag heavy">Heavy</i>{:else if ex.form || v.mode === 'form' && hasModes(ex)}<i class="ex-tag form">Form</i>{/if}</span>
+            <span class="ex-plan">{ex.sets} × {v.repsNow}</span>
             <span class="ex-count"><b>{v.st.done}</b>/{v.st.total}</span>
           </button>
           <div class="ex-body"><div class="ex-in">
+            {#if hasModes(ex)}
+              <div class="modes" role="radiogroup" aria-label="Rep range for {ex.name}">
+                <button class="mode heavy" class:sel={v.mode === 'heavy'} role="radio" aria-checked={v.mode === 'heavy'} onclick={() => pickMode(v, 'heavy')}>
+                  <b>Heavy · {ex.heavy}</b><span>Fewer reps, more weight, 2 min rest</span>
+                </button>
+                <button class="mode form" class:sel={v.mode === 'form'} role="radio" aria-checked={v.mode === 'form'} onclick={() => pickMode(v, 'form')}>
+                  <b>Form · {ex.reps}</b><span>Usual range, controlled, lighter</span>
+                </button>
+              </div>
+            {:else if ex.form}
+              <div class="form-note">Form first: light weight is fine. Full range beats heavy.</div>
+            {/if}
+            {#if ex.cue}<div class="cue">{ex.cue}</div>{/if}
             {#if v.last}
-              <div class="last">Last time, {shortDate(fromIso(v.last.date))}: {v.last.sets.map((x) => `${fmtKg(x.kg)} × ${x.reps}`).join(', ')}</div>
+              <div class="last">Last {v.mode === 'heavy' ? 'heavy' : hasModes(ex) ? 'form' : ''} session, {shortDate(fromIso(v.last.date))}: {v.last.sets.map((x) => `${fmtKg(x.kg)} × ${x.reps}`).join(', ')}</div>
             {:else}
-              <div class="last">First time logging this one.</div>
+              <div class="last">{hasModes(ex) ? `First ${v.mode} session of this one.` : 'First time logging this one.'}</div>
             {/if}
             {#if v.tip}<div class="tip">{v.tip}</div>{/if}
             <div class="sets">
               {#each v.sets as set, j}
                 {@const extraSet = j >= planned(ex)}
                 {@const gap = timing.m[`${v.key}|${j}`]}
-                <div class="set" class:logged={filled(set)} class:hit={filled(set) && v.target && Number(set.reps) >= v.target} data-set={j} style:--n={j}>
+                <div class="set" class:active={activeSet(v) === j} class:logged={filled(set)} class:hit={filled(set) && v.target && Number(set.reps) >= v.target} data-set={j} style:--n={j}>
                   <span class="set-n">{extraSet ? '+' : ''}{j + 1}<i class="set-gap" class:slow={gap !== undefined && gap > restLen(s) + SLACK && firstSet !== `${v.key}|${j}`}>{gap === undefined ? '' : `+${mmss(Math.round(gap))}`}</i></span>
                   <label class="set-in"><input type="number" inputmode="decimal" step="0.5" min="0" value={set.kg ?? ''} placeholder={hint(v, j)}
-                    oninput={(e) => kg(v.key, j, e)} aria-label="Set {j + 1} weight" /><span>kg</span></label>
+                    onfocus={() => (pick[v.key] = j)} oninput={(e) => kg(v, j, e)} aria-label="Set {j + 1} weight" /><span>kg</span></label>
                   <label class="set-in reps"><input type="number" inputmode="numeric" min="0" value={set.reps ?? ''} placeholder={v.target ?? ''}
-                    oninput={(e) => reps(v, j, e)} onchange={(e) => { if (e.currentTarget.value !== '') startRest(); }}
+                    onfocus={() => (pick[v.key] = j)} oninput={(e) => reps(v, j, e)} onchange={(e) => { if (e.currentTarget.value !== '') startRest(restFor(v)); }}
                     aria-label="Set {j + 1} {v.unit}" /><span>/ {v.target ?? '?'}{v.unit === 's' ? ' s' : ''}</span></label>
                   {#if extraSet}
                     <button class="set-x" onclick={() => { deleteSet(s, ui.date, v.key, j); save(); }} aria-label="Remove set {j + 1}">✕</button>
@@ -142,6 +215,44 @@
                 </div>
               {/each}
             </div>
+            {#if open}
+              {@const aj = activeSet(v)}
+              {@const cur = v.sets[aj] || {}}
+              {@const near = Number(hint(v, aj)) || 0}
+              {@const rb = repButtons(v.target, v.unit)}
+              <div class="qp">
+                <div class="qp-head">Quick pick · <b>Set {aj + 1}</b>{#if cur.kg}<span> · {fmtKg(cur.kg)}</span>{/if}</div>
+                <div class="qp-cols" class:solo={!rb.length}>
+                  <div class="qp-kg">
+                    <div class="qp-label">Weight</div>
+                    <div class="qp-list" use:centre={`${aj}|${cur.kg}|${near}`} role="group" aria-label="Weight for set {aj + 1}">
+                      {#each kgs as w (w)}
+                        <button class="qp-w" class:sel={cur.kg !== undefined && cur.kg !== '' && Number(cur.kg) === w}
+                          class:near={(cur.kg === undefined || cur.kg === '') && near === w}
+                          onclick={() => pickKg(v, aj, w)}>{w} <span>kg</span></button>
+                      {/each}
+                    </div>
+                    <div class="qp-custom">
+                      <input type="number" inputmode="decimal" step="0.25" min="0" placeholder="Custom kg" bind:value={customKg}
+                        onkeydown={(e) => { if (e.key === 'Enter') addKg(v, aj); }} aria-label="Custom weight" />
+                      <button onclick={() => addKg(v, aj)} aria-label="Add custom weight">+</button>
+                    </div>
+                  </div>
+                  {#if rb.length}
+                    <div class="qp-reps">
+                      <div class="qp-label">Reps</div>
+                      <div class="qp-grid" role="group" aria-label="Reps for set {aj + 1}">
+                        {#each rb as r}
+                          <button class="qp-r" class:sel={filled(cur) && Number(cur.reps) === r} class:goal={r === v.target}
+                            onclick={() => pickReps(v, aj, r)}>{r}</button>
+                        {/each}
+                      </div>
+                      <div class="qp-note muted small">Tapping reps logs the set and starts rest.</div>
+                    </div>
+                  {/if}
+                </div>
+              </div>
+            {/if}
             <button class="btn add-set" onclick={() => addSet(v)}>+ Add a set</button>
             {#if ex.extra}<button class="btn danger del-ex" onclick={() => delEx(v.key)}>Remove this exercise</button>{/if}
           </div></div>

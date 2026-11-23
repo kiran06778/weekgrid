@@ -170,7 +170,8 @@
 <textarea id="pack-list" rows="5" placeholder="Water bottle" value={packList(s).join('\n')} oninput={setPack}></textarea>
 
 <h3>Workouts</h3>
-<p class="muted small">A gym block opens the workout whose name appears in its title, like "Gym: Push A". Targets stay fixed while you log what you actually did.</p>
+<p class="muted small">A gym block opens the workout whose name appears in its title, like "Gym: Push A". Targets stay fixed while you log what you actually did.
+  Give an exercise <b>Heavy reps</b> (like 6-8) to choose between heavy and the usual form range each session, or tick <b>Form first</b> for moves where range of motion matters more than weight.</p>
 {#each s.workouts as w, wi (w.id)}
   <div class="panel wo" style:--i={wi}>
     <div class="row space">
@@ -183,6 +184,14 @@
         <input type="number" min="1" value={ex.sets} oninput={(e) => { ex.sets = Math.max(1, Number(e.currentTarget.value) || 1); save(); }} aria-label="Sets" />
         <input type="text" bind:value={ex.reps} oninput={save} placeholder="8-10" aria-label="Target reps" />
         <button class="btn danger icon" onclick={() => { w.exercises.splice(xi, 1); save(); }} aria-label="Delete exercise">✕</button>
+      </div>
+      <div class="wo-ex-more">
+        <label class="hv">Heavy<input type="text" class="field" value={ex.heavy || ''} placeholder="–" aria-label="{ex.name} heavy rep range (optional)"
+          oninput={(e) => { const v = e.currentTarget.value.trim(); if (v) { ex.heavy = v; delete ex.form; } else delete ex.heavy; save(); }} /></label>
+        <label><input type="checkbox" checked={Boolean(ex.form)} disabled={Boolean(ex.heavy)}
+          onchange={(e) => { if (e.currentTarget.checked) ex.form = true; else delete ex.form; save(); }} />Form first</label>
+        <input type="text" class="field cue-in" value={ex.cue || ''} placeholder="Form tip (optional)" aria-label="{ex.name} form tip"
+          oninput={(e) => { const v = e.currentTarget.value.trim(); if (v) ex.cue = v; else delete ex.cue; save(); }} />
       </div>
     {/each}
     <button class="btn" onclick={() => { w.exercises.push({ name: '', sets: 3, reps: '10' }); save(); }}>+ Add exercise</button>

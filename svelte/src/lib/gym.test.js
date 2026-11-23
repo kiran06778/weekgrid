@@ -100,3 +100,76 @@ describe('cardio', () => {
     expect(s.cardio.plan.wed).toBeUndefined();
   });
 });
+
+describe('heavy vs form rep ranges', () => {
+  const D = '2026-11-20';
+  const curl = { name: 'Barbell curl', sets: 3, reps: '10-12', heavy: '6-8' };
+  const push1 = { name: 'Single-arm cable pushdown', sets: 3, reps: '12-15', form: true };
+  const day = (mode, sets) => ({ gym: { 'barbell curl': sets }, ...(mode ? { mode: { 'barbell curl': mode } } : {}), marks: {}, note: '' });
+
+  it('picks the range per mode and remembers the last mode used', () => {
+    const s = { logs: {} };
+    expect(g.modeOf(s, D, curl)).toBe('heavy'); // default
+    expect(g.repsFor(curl, 'heavy')).toBe('6-8');
+    expect(g.repsFor(curl, 'form')).toBe('10-12');
+    expect(g.repsFor(push1, 'heavy')).toBe('12-15'); // no heavy range: always the usual one
+    g.setMode(s, '2026-11-13', 'barbell curl', 'form');
+    expect(g.modeOf(s, D, curl)).toBe('form');
+    g.setMode(s, D, 'barbell curl', 'heavy');
+    expect(g.modeOf(s, D, curl)).toBe('heavy');
+    expect(g.modeOf(s, D, push1)).toBe('form');
+    expect(g.modeOf(s, D, { name: 'x', sets: 3, reps: '10' })).toBe('normal');
+  });
+
+  it('heavy and form sessions keep separate history (old untagged days count as form)', () => {
+    const s = { logs: {
+      '2026-11-06': day(null, [{ kg: 15, reps: 12 }, { kg: 15, reps: 12 }, { kg: 15, reps: 12 }]),
+      '2026-11-13': day('heavy', [{ kg: 25, reps: 8 }, { kg: 25, reps: 8 }, { kg: 25, reps: 7 }])
+    } };
+    const heavyLast = g.lastSession(s, 'barbell curl', D, 'heavy');
+    const formLast = g.lastSession(s, 'barbell curl', D, 'form');
+    expect(heavyLast.date).toBe('2026-11-13');
+    expect(formLast.date).toBe('2026-11-06');
+    expect(g.suggestion(curl, heavyLast, 'heavy')).toBe('Stay at 25 kg until you get 8 on every set');
+    expect(g.suggestion(curl, formLast, 'form')).toBe('Try 17.5 kg, same slow form');
+  });
+
+  it('form-first moves progress in small steps and favour range over load', () => {
+    const hit = { sets: [{ kg: 5, reps: 15 }, { kg: 5, reps: 15 }, { kg: 5, reps: 15 }] };
+    const miss = { sets: [{ kg: 5, reps: 15 }, { kg: 5, reps: 11 }, { kg: 5, reps: 10 }] };
+    expect(g.suggestion(push1, hit, 'form')).toBe('Try 6 kg, same slow form');
+    expect(g.suggestion(push1, miss, 'form')).toBe('Stay at 5 kg. Full range and a slow lowering beat more weight');
+    expect(g.stepFor({ ...push1, step: 0.5 })).toBe(0.5);
+  });
+});
+
+
+import { KG_PRESETS, repButtons, kgList, addCustomKg } from './gym.js';
+describe('quick-pick presets', () => {
+  it('weights run 2.5 to 50 in 2.5 kg steps', () => {
+    expect(KG_PRESETS[0]).toBe(2.5);
+    expect(KG_PRESETS[1]).toBe(5);
+    expect(KG_PRESETS.at(-1)).toBe(50);
+    expect(KG_PRESETS).toHaveLength(20);
+  });
+  it('rep buttons go to 10, or 15 when the target is above 10, none for timed holds', () => {
+    expect(repButtons(8, 'reps')).toHaveLength(10);
+    expect(repButtons(10, 'reps')).toHaveLength(10);
+    expect(repButtons(12, 'reps')).toHaveLength(15);
+    expect(repButtons(null, 'reps')).toHaveLength(10);
+    expect(repButtons(30, 's')).toEqual([]);
+  });
+  it('custom weights are kept, sorted into the list, and not duplicated', () => {
+    const s = { settings: {} };
+    expect(addCustomKg(s, '62.5')).toBe(62.5);
+    expect(addCustomKg(s, '1.25')).toBe(1.25);
+    expect(addCustomKg(s, '62.5')).toBe(62.5);
+    expect(addCustomKg(s, '10')).toBe(10);
+    expect(addCustomKg(s, '-3')).toBe(null);
+    expect(s.settings.kgCustom).toEqual([62.5, 1.25]);
+    const l = kgList(s);
+    expect(l[0]).toBe(1.25);
+    expect(l.at(-1)).toBe(62.5);
+    expect(l).toHaveLength(22);
+  });
+});

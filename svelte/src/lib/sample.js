@@ -54,15 +54,15 @@ export const SAMPLE = {
   cardio: { daily: false, machines: [{ id: 'treadmill', name: 'Treadmill', mode: 'up' }, { id: 'cross', name: 'Cross trainer', mode: 'up' }, { id: 'cycle', name: 'Cycle', mode: 'down' }], plan: {} },
   workouts: [
     { id: 'push', name: 'Push', exercises: [
-      { name: 'Bench press', sets: 4, reps: '6-8' }, { name: 'Shoulder press', sets: 3, reps: '8-10' },
-      { name: 'Incline dumbbell press', sets: 3, reps: '10' }, { name: 'Lateral raise', sets: 3, reps: '12-15' },
-      { name: 'Triceps pushdown', sets: 3, reps: '10-12' }] },
+      { name: 'Bench press', sets: 4, reps: '8-10', heavy: '4-6', cue: 'Shoulder blades pinned, bar to mid-chest' }, { name: 'Shoulder press', sets: 3, reps: '8-10' },
+      { name: 'Incline dumbbell press', sets: 3, reps: '10' }, { name: 'Lateral raise', sets: 3, reps: '12-15', form: true, cue: 'Lead with the elbows, no swinging' },
+      { name: 'Triceps pushdown', sets: 3, reps: '12-15', form: true, cue: 'Elbows pinned, full lockout, slow return' }] },
     { id: 'pull', name: 'Pull', exercises: [
       { name: 'Lat pulldown', sets: 4, reps: '8-10' }, { name: 'Barbell row', sets: 3, reps: '8-10' },
-      { name: 'Face pull', sets: 3, reps: '15' }, { name: 'Barbell curl', sets: 3, reps: '10-12' },
+      { name: 'Face pull', sets: 3, reps: '15' }, { name: 'Barbell curl', sets: 3, reps: '10-12', heavy: '6-8', cue: 'Elbows fixed, 2-second lowering' },
       { name: 'Plank', sets: 3, reps: '45 sec' }] },
     { id: 'legs', name: 'Legs', exercises: [
-      { name: 'Squat', sets: 4, reps: '6-8' }, { name: 'Leg press', sets: 3, reps: '10-12' },
+      { name: 'Squat', sets: 4, reps: '8-10', heavy: '4-6' }, { name: 'Leg press', sets: 3, reps: '10-12' },
       { name: 'Hamstring curl', sets: 3, reps: '10-12' }, { name: 'Standing calf raise', sets: 4, reps: '12-15' }] }
   ],
   settings: { threshold: 70 }

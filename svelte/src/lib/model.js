@@ -201,6 +201,7 @@ export function importInto(current, data, { replaceHistory = true } = {}) {
   const next = normalize(d);
   if (!Array.isArray(data.workouts)) next.workouts = clone(current.workouts);
   if (!data.cardio) next.cardio = clone(current.cardio);
+  if (!data.settings) next.settings = clone(current.settings);
   next.presetVersion = current.presetVersion;
   if (!Object.keys(next.logs).length) next.logs = clone(current.logs);
   return next;

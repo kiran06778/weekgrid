@@ -37,11 +37,14 @@ describe('gym and cardio', () => {
     expect(q('.sheet-prog').textContent).toContain('0 of 16 sets logged');
     expect(q('.pace.idle')).not.toBeNull();
 
-    // Bench press: 4 x 6-8
+    // Bench press: heavy 4-6 (default) or form 8-10
     q('.ex-head').click(); flushSync();
     const bench = () => q('.ex[data-ex="bench press"]');
     expect(bench().classList.contains('open')).toBe(true);
-    expect(bench().querySelector('.last').textContent).toBe('First time logging this one.');
+    expect([...bench().querySelectorAll('.mode')].map((m) => m.querySelector('b').textContent)).toEqual(['Heavy · 4-6', 'Form · 8-10']);
+    expect(bench().querySelector('.mode.heavy').classList.contains('sel')).toBe(true);
+    expect(bench().querySelector('.ex-plan').textContent).toBe('4 × 4-6');
+    expect(bench().querySelector('.last').textContent).toBe('First heavy session of this one.');
     const setIn = (j, which) => bench().querySelectorAll('.set')[j].querySelectorAll('input')[which === 'kg' ? 0 : 1];
 
     type(setIn(0, 'kg'), '40');
@@ -50,6 +53,7 @@ describe('gym and cardio', () => {
     const day = '2026-11-16';
     const logged = () => store.data.logs[day].gym['bench press'];
     expect(logged()[0]).toMatchObject({ kg: '40', reps: '8' });
+    expect(store.data.logs[day].mode['bench press']).toBe('heavy'); // the range used is recorded with the set
     expect(logged()[0].at).toBeTruthy();
     expect(store.data.logs[day].sessions.s2.start).toBeTruthy(); // the block id of Gym: Push
     expect(bench().querySelectorAll('.set')[0].classList.contains('hit')).toBe(true);
@@ -57,7 +61,7 @@ describe('gym and cardio', () => {
     // the rest timer started by itself
     expect(q('.rest').classList.contains('on')).toBe(true);
     await settle(1000);
-    expect(q('#rest-time').textContent).toBe('1:29');
+    expect(q('#rest-time').textContent).toBe('1:59'); // heavy sets rest 2 minutes
 
     // set 2: weight box suggests 40; typing reps alone fills it in
     expect(setIn(1, 'kg').placeholder).toBe('40');
@@ -66,7 +70,7 @@ describe('gym and cardio', () => {
     expect(q('.sheet-prog').textContent).toContain('2 of 16');
     expect(bench().querySelector('.ex-count').textContent).toBe('2/4');
 
-    await settle(91000);
+    await settle(121000);
     expect(q('.rest').classList.contains('rang')).toBe(true);
     expect(q('#rest-time').textContent).toBe('Go');
     await settle(2700);
@@ -139,9 +143,16 @@ describe('gym and cardio', () => {
     ui.date = '2026-11-23'; flushSync();
     q('.block-main').click(); flushSync();
     q('.ex-head').click(); flushSync();
-    expect(bench().querySelector('.last').textContent).toMatch(/^Last time, (16 Nov|Nov 16): 40 kg × 8, 40 kg × 7$/);
-    expect(bench().querySelector('.tip').textContent).toBe('Stay at 40 kg until you hit 8 on every set');
+    expect(bench().querySelector('.last').textContent).toMatch(/^Last heavy session, (16 Nov|Nov 16): 40 kg × 8, 40 kg × 7$/);
+    expect(bench().querySelector('.tip').textContent).toBe('Stay at 40 kg until you get 6 on every set');
     expect(setIn(0, 'kg').placeholder).toBe('40');
+    // switch to the form range: its own history, target and tag
+    bench().querySelector('.mode.form').click(); flushSync();
+    expect(store.data.logs['2026-11-23'].mode['bench press']).toBe('form');
+    expect(bench().querySelector('.ex-plan').textContent).toBe('4 × 8-10');
+    expect(bench().querySelector('.last').textContent).toBe('First form session of this one.');
+    expect(bench().querySelector('.ex-tag').textContent).toBe('Form');
+    expect(setIn(0, 'reps').placeholder).toBe('10');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await settle(400);
 

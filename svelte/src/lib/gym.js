@@ -1,6 +1,13 @@
 // Workout and cardio logic (pure: state in, results out). Saved shape matches the original app:
 // logs[day].gym[exerciseKey] = [{ kg, reps, at }], logs[day].extra = [{ name, sets, reps }],
-// logs[day].sessions[gymId] = { start, end }, logs[day].cardio = { machine, name, mode, goal, secs, status }.
+// logs[day].sessions[gymId] = { start, end }, logs[day].cardio = { machine, name, mode, goal, secs, status },
+// logs[day].mode[exerciseKey] = 'heavy' | 'form' (which rep range was used that day).
+//
+// An exercise is { name, sets, reps } plus optional:
+//   heavy: '6-8'  → a second, heavier range: fewer reps, more weight, longer rest. Pick per session.
+//   form: true    → form-first: light weight is fine; progress by reps and control, then small weight steps.
+//   cue: '…'      → a short form reminder shown while logging.
+//   step: 1       → weight jump in kg for the "try more" suggestion.
 import { DAYS } from './constants.js';
 import { hours, dayKeyOf } from './dates.js';
 import { uid, blocksOn, workoutFor, logFor, ensureLog } from './model.js';
@@ -31,21 +38,54 @@ export function setsFor(state, dIso, key, n) {
   return Array.from({ length: Math.max(n, arr.length) }, (_, i) => arr[i] || {});
 }
 
-export function lastSession(state, key, beforeIso) {
-  const dates = Object.keys(state.logs).filter((d) => d < beforeIso && (state.logs[d].gym?.[key] || []).some(filled)).sort();
+// ---- Heavy vs form rep ranges ----
+export const HEAVY_REST = 120; // heavy sets rest at least 2 minutes
+export const hasModes = (ex) => Boolean(ex && ex.heavy);
+export const repsFor = (ex, mode) => (mode === 'heavy' && hasModes(ex) ? ex.heavy : ex.reps);
+export const stepFor = (ex) => Number(ex.step) || (ex.form ? 1 : KG_STEP);
+// Days logged before modes existed count as form (they used the usual range).
+const modeOn = (state, d, key) => state.logs[d]?.mode?.[key] || 'form';
+
+// The mode for this exercise on this day: what was picked, else what was used last time, else heavy.
+export function modeOf(state, dIso, ex) {
+  if (!hasModes(ex)) return ex.form ? 'form' : 'normal';
+  const key = exKey(ex.name);
+  const picked = state.logs[dIso]?.mode?.[key];
+  if (picked) return picked;
+  const prev = Object.keys(state.logs).filter((d) => d < dIso && state.logs[d].mode?.[key]).sort().pop();
+  return prev ? state.logs[prev].mode[key] : 'heavy';
+}
+
+export function setMode(state, dIso, key, mode) {
+  const log = ensureLog(state, dIso);
+  if (!log.mode) log.mode = {};
+  log.mode[key] = mode;
+}
+
+// Last session of this exercise; with `mode`, only sessions done in that mode (heavy and form
+// weights are not comparable).
+export function lastSession(state, key, beforeIso, mode = null) {
+  const dates = Object.keys(state.logs).filter((d) => d < beforeIso && (state.logs[d].gym?.[key] || []).some(filled)
+    && (!mode || modeOn(state, d, key) === mode)).sort();
   const d = dates[dates.length - 1];
   return d ? { date: d, sets: state.logs[d].gym[key].filter(filled) } : null;
 }
 
-export function suggestion(ex, last) {
-  const { target, unit } = parseReps(ex.reps);
+export function suggestion(ex, last, mode = modeOfEx(ex)) {
+  const { target, unit } = parseReps(repsFor(ex, mode));
   if (!last) return null;
   const top = Math.max(0, ...last.sets.map((s) => Number(s.kg) || 0));
   const hit = target && last.sets.length >= Number(ex.sets) && last.sets.every((s) => Number(s.reps) >= target);
+  const next = +(top + stepFor(ex)).toFixed(2);
   if (unit === 's') return hit ? `Hold ${target + 5} s this time` : `Aim for ${target} s on every set`;
   if (!top) return hit ? 'You hit every set. Add weight or reps' : `Aim for ${target} reps on every set`;
-  return hit ? `Try ${+(top + KG_STEP).toFixed(2)} kg` : `Stay at ${top} kg until you hit ${target} on every set`;
+  if (mode === 'form') {
+    return hit ? `Try ${next} kg, same slow form` : `Stay at ${top} kg. Full range and a slow lowering beat more weight`;
+  }
+  if (mode === 'heavy') return hit ? `Try ${next} kg` : `Stay at ${top} kg until you get ${target} on every set`;
+  return hit ? `Try ${next} kg` : `Stay at ${top} kg until you hit ${target} on every set`;
 }
+const modeOfEx = (ex) => (ex.form ? 'form' : 'normal');
 
 export function exStatus(state, dIso, ex) {
   const key = exKey(ex.name);
@@ -185,4 +225,29 @@ export function setPlanMinutes(state, k, v) {
 export function addWorkout(state) {
   if (!state.workouts) state.workouts = [];
   state.workouts.push({ id: uid(), name: 'New workout', exercises: [] });
+}
+
+// ---- Quick-pick presets (tap instead of typing) ----
+export const KG_MAX = 50;
+// 2.5, 5, 7.5 … 50
+export const KG_PRESETS = Array.from({ length: KG_MAX / KG_STEP }, (_, i) => +((i + 1) * KG_STEP).toFixed(2));
+// Rep buttons: 1-10 for low-rep work, 1-15 when the target goes past 10. None for timed holds.
+export function repButtons(target, unit) {
+  if (unit === 's') return [];
+  return Array.from({ length: target && target > 10 ? 15 : 10 }, (_, i) => i + 1);
+}
+// Preset weights plus any custom ones the user added, sorted.
+export function kgList(state) {
+  const extra = (state.settings.kgCustom || []).map(Number).filter((v) => v > 0);
+  return [...new Set([...KG_PRESETS, ...extra])].sort((a, b) => a - b);
+}
+// Saves a custom weight so it stays in the list. Returns the number, or null if invalid.
+export function addCustomKg(state, v) {
+  const n = +Number(v).toFixed(2);
+  if (!(n > 0) || n > 500) return null;
+  if (!KG_PRESETS.includes(n)) {
+    const list = Array.isArray(state.settings.kgCustom) ? state.settings.kgCustom : [];
+    if (!list.includes(n)) state.settings.kgCustom = [...list, n];
+  }
+  return n;
 }

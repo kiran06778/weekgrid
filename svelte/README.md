@@ -55,6 +55,18 @@ Settings → App shows the version, offline status, storage protection, and an
 Install button (Chrome/Edge). On iPhone: Safari → Share → Add to Home Screen.
 The service worker only runs in `npm run build` / `preview` / hosted, not in `npm run dev`.
 
+## Heavy vs form rep ranges
+
+An exercise can carry a second, heavier range (`"heavy": "6-8"`) next to its usual one (`"reps"`).
+In the workout sheet you pick **Heavy** (fewer reps, more weight, 2-minute rest) or **Form**
+(usual range, controlled) per session; each keeps its own "last session" and weight suggestion.
+Exercises marked `"form": true` are form-first: light weight is fine, progress comes from reps and
+control first, then small weight steps (1 kg, or `"step"`). `"cue"` adds a short form reminder.
+All of it is editable under Settings → Workouts.
+
+**Quick pick:** under the sets, tap a weight (2.5–50 kg list, plus custom weights you add) and then
+reps (1–10, or 1–15 when the target is above 10). Tapping reps logs the set and starts rest.
+
 ## Sync across devices
 
 Settings → Sync across devices → **Create sync code** on one device, then type the code into
@@ -95,4 +107,6 @@ when you return to the app (and every 2 minutes while it is open).
 - [x] Part 7: offline app (service worker, safe auto-update, install button, storage protection), Vercel config
 - [x] Hosted on Vercel: https://weekgrid-murex.vercel.app (auto-deploys from main)
 - [x] Welcome screen fades into the app (column curtain removed)
+- [x] Heavy vs form rep ranges per exercise, form cues, form-first progression
+- [x] Gym quick pick: tap weight and reps instead of typing, custom weights
 - [x] Part 8: pairing-code sync (encrypted on device, day-by-day merge, Vercel function + Upstash Redis)
