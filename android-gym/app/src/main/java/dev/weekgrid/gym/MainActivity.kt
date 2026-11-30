@@ -74,7 +74,12 @@ fun Root(store: Store) {
     val top = stack.last()
     val tabs = listOf(Screen.Today to "Today", Screen.History to "History", Screen.Settings to "Settings")
     fun go(s: Screen) { stack.add(s) }
-    fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    fun back() {
+        if (stack.size > 1) {
+            if (stack.last() is Screen.Log && store.dialKind != "cardio") store.hideDial()
+            stack.removeAt(stack.lastIndex)
+        }
+    }
     BackHandler(enabled = stack.size > 1) { back() }
 
     Box(Modifier.fillMaxSize().background(C.bg).statusBarsPadding().navigationBarsPadding()) {

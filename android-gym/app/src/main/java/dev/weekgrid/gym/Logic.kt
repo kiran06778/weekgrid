@@ -105,10 +105,11 @@ fun progress(st: AppState, date: LocalDate): Progress {
 
 data class ActiveEx(val name: String, val sub: String, val next: Boolean, val key: String?)
 
+private data class OpenSet(val ex: Exercise, val key: String, val j: Int, val total: Int)
+
 /** Which exercise the rest dial should show: same exercise if sets remain, else the next unfinished one. */
 fun activeExercise(st: AppState, date: String, exs: List<Exercise>, justKey: String? = null, fallbackKey: String? = null): ActiveEx {
     if (exs.isEmpty()) return ActiveEx("Rest", "", false, null)
-    data class OpenSet(val ex: Exercise, val key: String, val j: Int, val total: Int)
     fun openSetOf(ex: Exercise): OpenSet? {
         val k = exKey(ex.name)
         val sets = setsFor(st, date, k, planned(ex))
