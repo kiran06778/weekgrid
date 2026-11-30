@@ -1,0 +1,79 @@
+package dev.weekgrid.gym
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import java.time.LocalDate
+
+class LogicTest {
+    private val bench = Exercise("Flat barbell bench", 4, "8-10", heavy = "4-6")
+    private val lateral = Exercise("Lateral raise", 3, "12-15", form = true)
+    private val plank = Exercise("Plank", 3, "45-60 sec")
+
+    @Test fun parsesReps() {
+        assertEquals(Reps(10, "reps"), parseReps("8-10"))
+        assertEquals(Reps(60, "s"), parseReps("45-60 sec"))
+        assertEquals(Reps(10, "reps"), parseReps("8-10 per leg"))
+        assertEquals(Reps(null, "reps"), parseReps(""))
+    }
+
+    @Test fun weightPresets() {
+        assertEquals(20, KG_PRESETS.size)
+        assertEquals(2.5, KG_PRESETS.first(), 0.0)
+        assertEquals(5.0, KG_PRESETS[1], 0.0)
+        assertEquals(50.0, KG_PRESETS.last(), 0.0)
+        val st = AppState(settings = Settings(kgCustom = listOf(62.5, 1.25)))
+        assertEquals(1.25, kgList(st).first(), 0.0)
+        assertEquals(62.5, kgList(st).last(), 0.0)
+        assertEquals(41.25, cleanKg("41,25")!!, 0.0)
+        assertNull(cleanKg("-2"))
+    }
+
+    @Test fun repButtonsFollowTheTarget() {
+        assertEquals(10, repButtons(6).size)
+        assertEquals(10, repButtons(10).size)
+        assertEquals(15, repButtons(12).size)
+        assertEquals(20, repButtons(20).size)
+        assertEquals(10, secButtons(60).first())
+        assertEquals(80, secButtons(60).last())
+    }
+
+    @Test fun modesAndSuggestions() {
+        val d1 = "2026-11-16"
+        val st = AppState(logs = mapOf(d1 to DayLog(
+            gym = mapOf("flat barbell bench" to List(4) { SetLog("40", "6", 1) }),
+            mode = mapOf("flat barbell bench" to "heavy"),
+        )))
+        assertEquals("heavy", modeOf(st, "2026-11-23", bench))
+        assertEquals("form", modeOf(st, "2026-11-23", lateral))
+        val last = lastSession(st, "flat barbell bench", "2026-11-23", "heavy")!!
+        assertEquals("Try 42.5 kg", suggestion(bench, last, "heavy"))
+        assertEquals(42.5, suggestedKg(suggestion(bench, last, "heavy"))!!, 0.0)
+        assertNull(lastSession(st, "flat barbell bench", "2026-11-23", "form"))
+        val miss = Last(d1, listOf(SetLog("40", "5"), SetLog("40", "4")))
+        assertEquals("Stay at 40 kg until you get 6 on every set", suggestion(bench, miss, "heavy"))
+        assertEquals("Aim for 60 s on every set", suggestion(plank, Last(d1, listOf(SetLog("", "50"))), "normal"))
+    }
+
+    @Test fun progressCountsPlannedSets() {
+        val mon = LocalDate.of(2026, 11, 23)
+        val st = AppState(
+            workouts = listOf(Workout("pushA", "Push A", listOf(bench, lateral))),
+            schedule = mapOf("mon" to "pushA"),
+            logs = mapOf("2026-11-23" to DayLog(gym = mapOf("flat barbell bench" to listOf(SetLog("40", "6"), SetLog("40", "")))))
+        )
+        assertEquals("Push A", workoutFor(st, mon)!!.name)
+        assertEquals(Progress(1, 7), progress(st, mon))
+        assertNull(workoutFor(st, mon.plusDays(2)))
+    }
+
+    @Test fun activeExerciseStaysUntilAllSetsDoneThenAdvances() {
+        val d = "2026-11-23"
+        val exs = listOf(bench, lateral, plank)
+        val st1 = AppState(logs = mapOf(d to DayLog(gym = mapOf("flat barbell bench" to listOf(SetLog("40", "6"))))))
+        assertEquals(ActiveEx("Flat barbell bench", "Set 2 of 4", false, "flat barbell bench"), activeExercise(st1, d, exs, "flat barbell bench"))
+
+        val stDoneBench = AppState(logs = mapOf(d to DayLog(gym = mapOf("flat barbell bench" to List(4) { SetLog("40", "6") }))))
+        assertEquals(ActiveEx("Lateral raise", "Up next · Set 1 of 3", true, "lateral raise"), activeExercise(stDoneBench, d, exs, "flat barbell bench"))
+    }
+}

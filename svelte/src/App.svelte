@@ -5,11 +5,14 @@
   import Intro from './components/Intro.svelte';
   import Scene from './components/Scene.svelte';
   import Sheet from './components/Sheet.svelte';
+  import TimerRing from './components/TimerRing.svelte';
   import Today from './views/Today.svelte';
   import Week from './views/Week.svelte';
   import Timetable from './views/Timetable.svelte';
   import Settings from './views/Settings.svelte';
-  import { ui, rollover } from './lib/store.svelte.js';
+  import { ui, store, rollover } from './lib/store.svelte.js';
+  import { dial, activeDialKind, openDial, cardio, cardioElapsed } from './lib/gymui.svelte.js';
+  import { machineOf, mmss } from './lib/gym.js';
   import { refreshScene } from './lib/scene.js';
   import { installTilt, installGyro } from './lib/tilt.js';
   import { reduced } from './lib/motion.js';
@@ -46,5 +49,16 @@
 
 <div id="fx" aria-hidden="true"></div>
 <Sheet />
+{#if !ui.gym && !dial.open && activeDialKind() === 'cardio' && cardio.s}
+  {@const m = machineOf(store.data, cardio.s.machine)}
+  {@const el = cardioElapsed()}
+  {@const shown = m?.mode === 'down' ? Math.ceil(Math.max(0, cardio.s.goal - el)) : Math.floor(el)}
+  <button class="float-dial-pill" onclick={() => openDial('cardio')}>
+    <span>{m?.name || 'Cardio'}</span>
+    <b>{mmss(shown)}</b>
+    <em>Dial ↗</em>
+  </button>
+{/if}
+<TimerRing />
 <Toast />
 {#if intro}<Intro ondone={() => (intro = false)} />{/if}

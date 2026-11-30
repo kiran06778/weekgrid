@@ -4,12 +4,12 @@
   import { catOf, logFor } from '../lib/model.js';
   import { clock } from '../lib/stats.js';
   import {
-    sheetCtx, exKey, parseReps, planned, setsFor, filled, lastSession, suggestion, exStatus, progress,
-    gymWrite, deleteSet, addExtra, removeExtra, knownExercises, gaps, restLen, packList, fmtKg, mmss, SLACK,
-    hasModes, modeOf, setMode, repsFor, HEAVY_REST, repButtons, kgList, addCustomKg
+    sheetCtx, exKey, parseReps, planned, setsFor, filled, lastSession, suggestion, exStatus, progress, activeExercise,
+    setDayWorkout, gymWrite, deleteSet, addExtra, removeExtra, knownExercises, gaps, restLen, packList, fmtKg, mmss, SLACK,
+    hasModes, modeOf, setMode, repsFor, HEAVY_REST, repButtons, secButtons, kgList, addCustomKg
   } from '../lib/gym.js';
   import { store, ui, save, say } from '../lib/store.svelte.js';
-  import { sheet, closeGym, finishGym, startRest, openCardioFrom } from '../lib/gymui.svelte.js';
+  import { sheet, closeGym, finishGym, startRest, startHold, openCardioFrom } from '../lib/gymui.svelte.js';
   import { catColor, dayColor } from '../lib/theme.svelte.js';
   import Pace from './Pace.svelte';
   import RestBar from './RestBar.svelte';
@@ -26,6 +26,18 @@
   const firstSet = $derived(timing.tl[0] ? `${timing.tl[0].key}|${timing.tl[0].j}` : '');
   const isDone = $derived(Boolean(b && logFor(s, ui.date).marks?.[b.id] === 'done'));
   const known = $derived(knownExercises(s));
+  let switching = $state(false);
+  $effect(() => { ui.gym; ui.date; switching = false; });
+  const showSwitcher = $derived(
+    Boolean((s.workouts || []).length) &&
+      (switching || Boolean(ctx && !b && !ctx.workoutId && !ctx.exercises.length))
+  );
+  function pickWorkout(workoutId) {
+    setDayWorkout(s, ui.date, workoutId, ctx?.scheduledId || null);
+    save();
+    sheet.openEx = null;
+    switching = false;
+  }
 
   // Everything one exercise row needs.
   function view(ex) {
@@ -50,6 +62,12 @@
   }
   // Heavy sets need longer to recover
   const restFor = (v) => (v.mode === 'heavy' ? Math.max(restLen(s), HEAVY_REST) : restLen(s));
+
+  function restAfter(v) {
+    const nxt = activeExercise(s, ui.date, ctx, v.key, sheet.openEx);
+    if (nxt.next && sheet.openEx === v.key && nxt.key) sheet.openEx = nxt.key;
+    return nxt;
+  }
 
   const hint = (v, j) => String((j && v.sets[j - 1].kg) || v.sugKg || v.lastKg || '');
 
@@ -99,7 +117,26 @@
     save();
     delete pick[v.key]; // move on to the next empty set
     navigator.vibrate?.(15);
-    startRest(restFor(v));
+    startRest(restFor(v), restAfter(v));
+  }
+  function runTimedSet(v, j, exName) {
+    const secs = v.target || 30;
+    const curKg = s.logs[ui.date]?.gym?.[v.key]?.[j]?.kg || hint(v, j) || '';
+    startHold({
+      secs,
+      name: exName,
+      sub: `Set ${j + 1} of ${v.sets.length} · ${secs}s target`,
+      kg: curKg,
+      onDone: (doneSecs) => {
+        gymWrite(s, ui.date, v.key, j, 'reps', String(doneSecs), { sesKey });
+        const kgNow = s.logs[ui.date]?.gym?.[v.key]?.[j]?.kg;
+        if ((kgNow === undefined || kgNow === '') && hint(v, j)) gymWrite(s, ui.date, v.key, j, 'kg', hint(v, j));
+        pin(v);
+        save();
+        delete pick[v.key];
+        startRest(restFor(v), restAfter(v));
+      }
+    });
   }
   function addKg(v, j) {
     const n = addCustomKg(s, customKg);
@@ -158,9 +195,33 @@
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="grab" onclick={() => closeGym()}></div>
     <div class="sheet-top">
-      <div><div class="sheet-title">{ctx.name}</div><div class="muted small">{fmtDate(fromIso(ui.date))}</div></div>
-      <button class="nav-btn" onclick={() => closeGym()} aria-label="Close">✕</button>
+      <div><div class="sheet-title">{ctx.name}</div><div class="muted small">{fmtDate(fromIso(ui.date))}{ctx.switched ? ' · switched for today' : ''}</div></div>
+      <div class="sheet-top-actions">
+        {#if (s.workouts || []).length}
+          <button class="chip-btn switch-btn" class:sel={switching} onclick={() => (switching = !switching)}>Switch</button>
+        {/if}
+        <button class="nav-btn" onclick={() => closeGym()} aria-label="Close">✕</button>
+      </div>
     </div>
+
+    {#if showSwitcher}
+      <div class="wo-switch">
+        <div class="wo-switch-head">
+          <b>Switch workout for this day</b>
+          <span class="muted small">Only changes this day — your weekly timetable stays untouched.</span>
+        </div>
+        <div class="wo-switch-chips">
+          {#each s.workouts as wk (wk.id)}
+            <button class="chip-btn" class:sel={ctx.workoutId === wk.id} onclick={() => pickWorkout(wk.id)}>
+              {wk.name}{wk.id === ctx.scheduledId ? ' (planned)' : ''}
+            </button>
+          {/each}
+          {#if !b && ctx.workoutId}
+            <button class="chip-btn" onclick={() => pickWorkout(null)}>Extra only</button>
+          {/if}
+        </div>
+      </div>
+    {/if}
 
     <Pace {ctx} {sesKey} />
 
@@ -207,7 +268,7 @@
                   <label class="set-in"><input type="number" inputmode="decimal" step="0.5" min="0" value={set.kg ?? ''} placeholder={hint(v, j)}
                     onfocus={() => (pick[v.key] = j)} oninput={(e) => kg(v, j, e)} aria-label="Set {j + 1} weight" /><span>kg</span></label>
                   <label class="set-in reps"><input type="number" inputmode="numeric" min="0" value={set.reps ?? ''} placeholder={v.target ?? ''}
-                    onfocus={() => (pick[v.key] = j)} oninput={(e) => reps(v, j, e)} onchange={(e) => { if (e.currentTarget.value !== '') startRest(restFor(v)); }}
+                    onfocus={() => (pick[v.key] = j)} oninput={(e) => reps(v, j, e)} onchange={(e) => { if (e.currentTarget.value !== '') startRest(restFor(v), restAfter(v)); }}
                     aria-label="Set {j + 1} {v.unit}" /><span>/ {v.target ?? '?'}{v.unit === 's' ? ' s' : ''}</span></label>
                   {#if extraSet}
                     <button class="set-x" onclick={() => { deleteSet(s, ui.date, v.key, j); save(); }} aria-label="Remove set {j + 1}">✕</button>
@@ -218,9 +279,10 @@
               {@const cur = v.sets[aj] || {}}
               {@const near = Number(hint(v, aj)) || 0}
               {@const rb = repButtons(v.target, v.unit)}
+              {@const sb = v.unit === 's' ? secButtons(v.target) : []}
               <div class="qp">
                 <div class="qp-head">Quick pick · <b>Set {aj + 1}</b>{#if cur.kg}<span> · {fmtKg(cur.kg)}</span>{/if}</div>
-                <div class="qp-cols" class:solo={!rb.length}>
+                <div class="qp-cols" class:solo={!rb.length && !sb.length}>
                   <div class="qp-kg">
                     <div class="qp-label">Weight</div>
                     <div class="qp-list" use:centre={`${aj}|${cur.kg}|${near}`} role="group" aria-label="Weight for set {aj + 1}">
@@ -246,6 +308,18 @@
                         {/each}
                       </div>
                       <div class="qp-note muted small">Tapping reps logs the set and starts rest.</div>
+                    </div>
+                  {:else if sb.length}
+                    <div class="qp-reps">
+                      <div class="qp-label">Timed set</div>
+                      <button class="btn primary qp-timer-btn" onclick={() => runTimedSet(v, aj, ex.name)}>Start {v.target || 30}s timer</button>
+                      <div class="qp-grid secs" role="group" aria-label="Seconds for set {aj + 1}">
+                        {#each sb as sec}
+                          <button class="qp-r" class:sel={filled(cur) && Number(cur.reps) === sec} class:goal={sec === v.target}
+                            onclick={() => pickReps(v, aj, sec)}>{sec}s</button>
+                        {/each}
+                      </div>
+                      <div class="qp-note muted small">Run the circular dial, or tap seconds to log directly.</div>
                     </div>
                   {/if}
                 </div>

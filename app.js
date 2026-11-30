@@ -381,8 +381,9 @@ function renderToday() {
     + (st.cardio ? `<i class="seg s-${log.cardio?.status || 'none'}" style="--c:${CARDIO_COLOR};--i:${blocks.length};flex:0.4"></i>` : '');
   const extraN = (log.extra || []).length;
   const gymDay = blocks.some((b) => isTracked(b) && workoutFor(b));
+  const freeW = !gymDay ? dayWorkout(ui.date, null) : null;
   const extras = `<div class="extras">${gymDay ? '' : cardioCard(ui.date)}
-    <button class="extra-card" data-action="open-gym" data-id="free" style="--c:${DAY_COLORS[key]}"><span class="xc-title">${extraN ? 'Extra workout' : '+ Extra workout'}</span><span class="xc-sub">${extraN ? `${extraN} ${extraN === 1 ? 'exercise' : 'exercises'} added` : 'Add any exercise by name'}</span></button></div>`;
+    <button class="extra-card" data-action="open-gym" data-id="free" style="--c:${DAY_COLORS[key]}"><span class="xc-title">${freeW ? esc(freeW.name) : extraN ? 'Extra workout' : '+ Extra workout'}</span><span class="xc-sub">${freeW ? `${freeW.exercises.length + extraN} exercises · switched for today` : extraN ? `${extraN} ${extraN === 1 ? 'exercise' : 'exercises'} added` : 'Pick a workout or add exercises'}</span></button></div>`;
 
   const mon = mondayOf(d);
   const strip = DAYS.map((k, i) => {
@@ -404,8 +405,9 @@ function renderToday() {
       <div class="block ${tracked ? `st-${m || 'none'}` : 'fixed'}" data-bid="${b.id}" style="--c:${tone(c?.color)};--i:${i}">
         <div class="time"><span>${esc(b.start)}</span> <span class="to">${esc(b.end)}</span></div>
         ${(() => {
-          const w = tracked && workoutFor(b);
-          const meta = tracked ? `<div class="meta"><b>${esc(c?.name || 'No category')}</b>${fmtH(hours(b))}${w ? `<span class="open-wo">${w.exercises.length} exercises ›</span>` : ''}</div>` : '';
+          const schedW = tracked && workoutFor(b);
+          const w = tracked && dayWorkout(ui.date, b);
+          const meta = tracked ? `<div class="meta"><b>${esc(c?.name || 'No category')}</b>${fmtH(hours(b))}${w ? `<span class="open-wo">${w && schedW && w.id !== schedW.id ? `${esc(w.name)} · ` : ''}${w.exercises.length} exercises ›</span>` : ''}</div>` : '';
           const inner = `<div class="title">${esc(b.title || 'Untitled')}</div>${meta}`;
           return w ? `<button class="block-main" data-action="open-gym" data-id="${b.id}" aria-label="Open ${esc(w.name)} workout">${inner}</button>` : `<div>${inner}</div>`;
         })()}
@@ -714,6 +716,20 @@ function workoutFor(b) {
   const t = String(b.title || '').toLowerCase();
   return list.filter((w) => w.name && t.includes(w.name.toLowerCase())).sort((a, z) => z.name.length - a.name.length)[0] || null;
 }
+function dayWorkout(dIso, b) {
+  const ov = logFor(dIso).workout;
+  const picked = ov ? (state.workouts || []).find((x) => x.id === ov) : null;
+  if (b) return picked || workoutFor(b);
+  return picked || null;
+}
+function setDayWorkout(dIso, workoutId, scheduledId = null) {
+  if (!workoutId || workoutId === scheduledId) {
+    if (state.logs[dIso]) delete state.logs[dIso].workout;
+  } else {
+    const log = state.logs[dIso] || (state.logs[dIso] = { marks: {}, note: '' });
+    log.workout = workoutId;
+  }
+}
 const gymLog = (dIso) => logFor(dIso).gym || {};
 function setsFor(dIso, key, planned) {
   const arr = gymLog(dIso)[key] || [];
@@ -784,6 +800,7 @@ function renderSheet() {
         <div class="ex-body"><div class="ex-in">
           ${last ? `<div class="last">Last time, ${esc(shortDate(fromIso(last.date)))}: ${last.sets.map((s) => `${fmtKg(s.kg)} × ${esc(s.reps)}`).join(', ')}</div>` : '<div class="last">First time logging this one.</div>'}
           ${tip ? `<div class="tip">${esc(tip)}</div>` : ''}
+          ${unit === 's' ? `<button class="btn primary timed-btn" data-gaction="start-hold" data-ex="${esc(key)}">Start ${target || 30}s set timer</button>` : ''}
           <div class="sets">${setRows}</div>
           <button class="btn add-set" data-gaction="add-set">+ Add a set</button>
           ${ex.extra ? '<button class="btn danger del-ex" data-gaction="del-ex">Remove this exercise</button>' : ''}
@@ -793,15 +810,32 @@ function renderSheet() {
 
   const isDone = b && logFor(ui.date).marks?.[b.id] === 'done';
   const known = [...new Set([...(state.workouts || []).flatMap((x) => x.exercises.map((y) => y.name)), ...Object.values(state.logs).flatMap((l) => (l.extra || []).map((y) => y.name))])].filter(Boolean).sort();
+  const workouts = state.workouts || [];
+  const showSwitcher = workouts.length > 0 && (ui.switching || (!b && !w.workoutId && !w.exercises.length));
+  const switchHtml = showSwitcher ? `
+    <div class="wo-switch">
+      <div class="wo-switch-head">
+        <b>Switch workout for this day</b>
+        <span class="muted small">Only changes this day — your weekly timetable stays untouched.</span>
+      </div>
+      <div class="wo-switch-chips">
+        ${workouts.map((wk) => `<button class="chip-btn ${w.workoutId === wk.id ? 'sel' : ''}" data-gaction="pick-wo" data-wid="${esc(wk.id)}">${esc(wk.name)}${wk.id === w.scheduledId ? ' (planned)' : ''}</button>`).join('')}
+        ${!b && w.workoutId ? '<button class="chip-btn" data-gaction="pick-wo" data-wid="">Extra only</button>' : ''}
+      </div>
+    </div>` : '';
   el.innerHTML = `
     <div class="sheet-back" data-gaction="close"></div>
     <div class="sheet-card" role="dialog" aria-modal="true" aria-label="${esc(w.name)}" style="--c:${c}">
       <div class="grab" data-gaction="close"></div>
       <div class="sheet-top">
         <div><div class="sheet-title">${esc(w.name)}</div>
-        <div class="muted small">${esc(fmtDate(fromIso(ui.date)))}</div></div>
-        <button class="nav-btn" data-gaction="close" aria-label="Close">✕</button>
+        <div class="muted small">${esc(fmtDate(fromIso(ui.date)))}${w.switched ? ' · switched for today' : ''}</div></div>
+        <div class="sheet-top-actions">
+          ${workouts.length ? `<button class="chip-btn switch-btn ${ui.switching ? 'sel' : ''}" data-gaction="toggle-switch">Switch</button>` : ''}
+          <button class="nav-btn" data-gaction="close" aria-label="Close">✕</button>
+        </div>
       </div>
+      ${switchHtml}
       ${paceHtml()}
       <div class="sheet-prog"><span id="gym-done">${done}</span> of ${total} sets logged
         <div class="cat-track"><div class="cat-fill" id="gym-fill" style="--w:${total ? Math.round((done / total) * 100) : 0}%;--c:${c}"></div></div></div>
@@ -829,14 +863,23 @@ function renderSheet() {
 
 function sheetCtx() {
   const b = ui.gym === 'free' ? null : blocksOn(ui.date).find((x) => x.id === ui.gym);
-  const w = b ? workoutFor(b) : null;
+  const scheduled = b ? workoutFor(b) : null;
+  const w = b ? dayWorkout(ui.date, b) : dayWorkout(ui.date, null);
   if (ui.gym !== 'free' && !w) return null;
   const extra = (logFor(ui.date).extra || []).map((x) => ({ ...x, extra: true }));
-  return { b, name: w ? w.name : 'Extra workout', exercises: [...(w ? w.exercises : []), ...extra] };
+  return {
+    b,
+    name: w ? w.name : 'Extra workout',
+    workoutId: w?.id || null,
+    scheduledId: scheduled?.id || null,
+    switched: Boolean(w && w.id !== (scheduled?.id || null)),
+    exercises: [...(w ? w.exercises : []), ...extra]
+  };
 }
 function openGym(id) {
   ui.gym = id;
   ui.openEx = null;
+  ui.switching = false;
   renderSheet();
   document.body.classList.add('locked');
   try { history.pushState({ gym: true }, ''); } catch (e) { /* some browsers refuse on file:// */ }
@@ -844,6 +887,7 @@ function openGym(id) {
 function closeGym(fromBack = false) {
   if (ui.gym === 'cardio' && ui.backTo) {
     if (ui.cardio && cardioElapsed() === 0) ui.cardio = null;
+    if (ui.dial?.kind === 'cardio' && !ui.cardio?.running) hideDial();
     ui.gym = ui.backTo; ui.backTo = null; renderSheet(); return;
   }
   if (!ui.gym || ui.closing) return;
@@ -851,10 +895,13 @@ function closeGym(fromBack = false) {
   if (ui.gym === 'cardio' && ui.cardio && cardioElapsed() === 0) ui.cardio = null; // nothing started: forget the choices
   if (!fromBack && history.state?.gym) { try { history.back(); } catch (e) { /* ignore */ } }
   stopRest();
+  stopWarmup();
+  cancelHold();
+  if (!ui.cardio?.running) hideDial();
   const el = $('#sheet');
   el.classList.add('closing');
   document.body.classList.remove('locked');
-  setTimeout(() => { el.classList.remove('open', 'closing'); el.innerHTML = ''; ui.gym = null; ui.closing = false; render(false); }, reduced() ? 0 : 280);
+  setTimeout(() => { el.classList.remove('open', 'closing'); el.innerHTML = ''; ui.gym = null; ui.closing = false; render(false); paintDial(); }, reduced() ? 0 : 280);
 }
 function gymWrite(key, j, field, value) {
   const log = state.logs[ui.date] || (state.logs[ui.date] = { marks: {}, note: '' });
@@ -895,7 +942,30 @@ document.addEventListener('click', (e) => {
   const key = exEl?.dataset.ex;
   switch (g.dataset.gaction) {
     case 'close': closeGym(); return;
+    case 'toggle-switch': ui.switching = !ui.switching; break;
+    case 'pick-wo': {
+      const ctx = sheetCtx();
+      setDayWorkout(ui.date, g.dataset.wid || null, ctx?.scheduledId || null);
+      save();
+      ui.openEx = null;
+      ui.switching = false;
+      render(false);
+      break;
+    }
     case 'toggle-ex': ui.openEx = ui.openEx === g.dataset.ex ? null : g.dataset.ex; break;
+    case 'start-hold': {
+      const ex = sheetCtx()?.exercises.find((x) => exKey(x.name) === key);
+      if (!ex) return;
+      const { target } = parseReps(ex.reps);
+      const sets = setsFor(ui.date, key, Number(ex.sets) || 1);
+      let j = sets.findIndex((x) => !filled(x));
+      if (j === -1) j = sets.length - 1;
+      const kgIn = exEl?.querySelectorAll('.set')[j]?.querySelector('[data-gkg]');
+      const kgVal = kgIn ? (kgIn.value || kgIn.placeholder || '') : '';
+      const secs = target || 30;
+      startHold({ secs, key, j, name: ex.name, sub: `Set ${j + 1} of ${sets.length} · ${secs}s target`, kg: kgVal });
+      return;
+    }
     case 'add-set': {
       const ex = sheetCtx().exercises.find((x) => exKey(x.name) === key);
       const sets = setsFor(ui.date, key, Number(ex.sets) || 1);
@@ -964,8 +1034,16 @@ document.addEventListener('input', (e) => {
     refreshGymProgress();
   }
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.gym) closeGym(); });
-window.addEventListener('popstate', () => { if (ui.gym) closeGym(true); }); // phone back button closes the workout
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (ui.dial?.open) hideDial();
+    else if (ui.gym) closeGym();
+  }
+});
+window.addEventListener('popstate', () => {
+  if (ui.dial?.open) hideDial();
+  else if (ui.gym) closeGym(true);
+}); // phone back button closes the dial first, then the workout
 
 // ---------- Session pace ----------
 // Times the workout: when it started, when each set was logged, the gap before each set,
@@ -1015,7 +1093,7 @@ function paceInfo() {
 }
 function paceHtml() {
   const ses = sessionOf();
-  if (!ses) return `<div class="pace idle"><div><b>Session timer</b><div class="muted small">Starts by itself when you log your first set.</div></div><button class="chip-btn go" data-paction="start">Start now</button></div>`;
+  if (!ses) return `<div class="pace idle"><div><b>Session timer</b><div class="muted small">Starts a 5 min warmup dial, or begins silently on your first set.</div></div><button class="chip-btn go" data-paction="start">Start session</button></div>`;
   const p = paceInfo();
   const over = p.allotted && p.elapsed > p.allotted;
   const willOver = p.allotted && !p.ended && p.done >= 2 && p.projected > p.allotted;
@@ -1025,12 +1103,14 @@ function paceHtml() {
     : p.done >= 2 && p.allotted ? `On pace, about ${mins(p.allotted - p.projected)} to spare` : 'Pace shows after two sets';
   return `
     <div class="pace ${over ? 'over' : willOver ? 'warn' : 'ok'}">
-      <div class="pace-figs">
-        <div><span class="pf" id="ses-elapsed">${mins(p.elapsed)}</span><span class="pl">${p.allotted ? `of ${mins(p.allotted)}` : 'elapsed'}</span></div>
-        <div><span class="pf">${p.done ? mmss(Math.round(p.avg)) : '–'}</span><span class="pl">per set</span></div>
-        <div><span class="pf ${p.wasted > 0 ? 'bad' : ''}">${p.wasted > 0 ? mins(p.wasted) : '0:00'}</span><span class="pl">extra rest${p.slowN ? `, ${p.slowN} slow` : ''}</span></div>
-      </div>
-      ${p.allotted ? `<div class="rest-track"><div class="pace-fill" id="ses-fill" style="width:${Math.min(100, (p.elapsed / p.allotted) * 100)}%"></div></div>` : ''}
+      <button class="pace-dial-hit" data-paction="dial" aria-label="Open workout timer in circular dial">
+        <div class="pace-figs">
+          <div><span class="pf" id="ses-elapsed">${mins(p.elapsed)}</span><span class="pl">${p.allotted ? `of ${mins(p.allotted)} · Dial ↗` : 'elapsed · Dial ↗'}</span></div>
+          <div><span class="pf">${p.done ? mmss(Math.round(p.avg)) : '–'}</span><span class="pl">per set</span></div>
+          <div><span class="pf ${p.wasted > 0 ? 'bad' : ''}">${p.wasted > 0 ? mins(p.wasted) : '0:00'}</span><span class="pl">extra rest${p.slowN ? `, ${p.slowN} slow` : ''}</span></div>
+        </div>
+        ${p.allotted ? `<div class="rest-track"><div class="pace-fill" id="ses-fill" style="width:${Math.min(100, (p.elapsed / p.allotted) * 100)}%"></div></div>` : ''}
+      </button>
       <div class="pace-row"><span class="pace-msg">${status}</span>${p.ended ? '<button class="chip-btn" data-paction="resume">Resume</button>' : '<button class="chip-btn" data-paction="end">End session</button>'}</div>
     </div>`;
 }
@@ -1046,6 +1126,7 @@ function livePace() {
     const f = document.querySelector('#ses-fill');
     if (f) f.style.width = `${Math.min(100, (p.elapsed / p.allotted) * 100)}%`;
     if (p.allotted && p.elapsed > p.allotted && !document.querySelector('.pace.over')) refreshPace();
+    if (ui.dial?.open && ui.dial.kind === 'session') paintDial();
   }, 1000);
 }
 function refreshPace() {
@@ -1066,84 +1147,276 @@ document.addEventListener('click', (e) => {
   const a = e.target.closest('[data-paction]');
   if (!a) return;
   const log = state.logs[ui.date] || (state.logs[ui.date] = { marks: {}, note: '' });
-  if (a.dataset.paction === 'start') startSession();
-  else if (a.dataset.paction === 'end') { log.sessions[sesKey()].end = Date.now(); save(); }
-  else if (a.dataset.paction === 'resume') { delete log.sessions[sesKey()].end; save(); }
+  if (a.dataset.paction === 'start') { startSession(); startWarmup(WARMUP_SECS); }
+  else if (a.dataset.paction === 'dial') { openDial('session'); return; }
+  else if (a.dataset.paction === 'end') { log.sessions[sesKey()].end = Date.now(); save(); paintDial(); }
+  else if (a.dataset.paction === 'resume') { delete log.sessions[sesKey()].end; save(); paintDial(); }
   refreshPace();
   livePace();
 });
 
-// ---------- Rest timer ----------
-// Starts when a set's reps are entered. Runs off a fixed end time, so it stays right
-// even if the page is re-drawn or the phone sleeps for a moment.
+// ---------- Full-screen circular dial + Rest / Warmup / Timed-set timers ----------
+// Every gym timer runs inside one full-screen circular dial with the current exercise,
+// workout, or cardio machine right in the center.
+const WARMUP_SECS = 300;
 const REST_CHOICES = [60, 90, 120];
+const DIAL_R = 122;
+const DIAL_CIRC = 2 * Math.PI * DIAL_R;
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
+const hms = (s) => {
+  const sec = Math.max(0, Math.floor(s));
+  return sec >= 3600 ? `${Math.floor(sec / 3600)}:${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}` : mmss(sec);
+};
 const restLen = () => Number(state.settings.rest) || 90;
 let restTick = null;
 let audio = null;
 let beeps = [];
+let warmBeeps = [];
+let holdBeeps = [];
+let warmRangTimer = null;
+let restRang = false;
+let warmRang = false;
+ui.dial = { open: false, kind: '', sig: '' };
 
-function cancelBeep() { for (const o of beeps) { try { o.stop(); } catch (e) { /* already stopped */ } } beeps = []; }
-function scheduleBeep(secs) {
-  cancelBeep();
+function stopOsc(list) { for (const o of list) { try { o.stop(); } catch (e) { /* already stopped */ } } list.length = 0; }
+function cancelBeep() { stopOsc(beeps); }
+function scheduleBeep(secs, target = beeps) {
+  stopOsc(target);
   try {
     audio = audio || new (window.AudioContext || window.webkitAudioContext)();
     if (audio.state === 'suspended') audio.resume();
     [0, 0.28, 0.56].forEach((off, i) => {
       const o = audio.createOscillator(), g = audio.createGain();
-      const at = audio.currentTime + secs + off;
+      const at = audio.currentTime + Math.max(0, secs) + off;
       o.frequency.value = i === 2 ? 1175 : 880;
       g.gain.setValueAtTime(0.0001, at);
       g.gain.exponentialRampToValueAtTime(0.35, at + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, at + 0.22);
       o.connect(g).connect(audio.destination);
       o.start(at); o.stop(at + 0.25);
-      beeps.push(o);
+      target.push(o);
     });
-  } catch (e) { /* no sound available: the vibration and the screen still signal the end */ }
+  } catch (e) { /* no sound available: vibration and screen signal the end */ }
 }
-let rangTimer = null;
+
+function activeExerciseForRest(justKey = null) {
+  const ctx = ui.gym && ui.gym !== 'cardio' ? sheetCtx() : null;
+  const exs = ctx?.exercises || [];
+  if (!exs.length) return { name: ctx?.name || 'Rest', sub: '', next: false, key: null };
+  const openSetOf = (ex) => {
+    const k = exKey(ex.name);
+    const sets = setsFor(ui.date, k, Number(ex.sets) || 1);
+    const j = sets.findIndex((x) => !filled(x));
+    return j === -1 ? null : { ex, key: k, j, total: sets.length };
+  };
+  const focus = justKey || ui.openEx;
+  const idx = focus ? exs.findIndex((ex) => exKey(ex.name) === focus) : -1;
+  if (idx >= 0) {
+    const cur = openSetOf(exs[idx]);
+    if (cur) return { name: cur.ex.name, sub: `Set ${cur.j + 1} of ${cur.total}`, next: false, key: cur.key };
+    for (const ex of [...exs.slice(idx + 1), ...exs.slice(0, idx)]) {
+      const nx = openSetOf(ex);
+      if (nx) return { name: nx.ex.name, sub: `Up next · Set ${nx.j + 1} of ${nx.total}`, next: true, key: nx.key };
+    }
+    return { name: exs[idx].name, sub: 'All sets logged', next: false, key: focus };
+  }
+  for (const ex of exs) {
+    const nx = openSetOf(ex);
+    if (nx) return { name: nx.ex.name, sub: `Set ${nx.j + 1} of ${nx.total}`, next: false, key: nx.key };
+  }
+  return { name: exs[0].name, sub: 'All sets logged', next: false, key: exKey(exs[0].name) };
+}
+
 const restRunning = () => Boolean(ui.rest) && Date.now() < ui.rest.end;
+const warmRunning = () => Boolean(ui.warm) && Date.now() < ui.warm.end;
+const holdLeft = () => (!ui.hold ? 0 : ui.hold.running ? Math.max(0, (ui.hold.end - Date.now()) / 1000) : ui.hold.left);
+function activeDialKind() {
+  if (ui.hold) return 'hold';
+  if (warmRunning() || warmRang) return 'warm';
+  if (restRunning() || restRang) return 'rest';
+  if (ui.cardio && (ui.cardio.running || cardioElapsed() > 0)) return 'cardio';
+  return '';
+}
+function ensureTimerLoop() {
+  if (restTick) return;
+  restTick = setInterval(() => {
+    paintRest();
+    paintDial();
+    if (!warmRunning() && !restRunning() && !(ui.hold && ui.hold.running) && !warmRang && !restRang) {
+      clearInterval(restTick);
+      restTick = null;
+    }
+  }, 200);
+}
+function openDial(kind = activeDialKind()) {
+  if (!kind) return;
+  ui.dial.kind = kind;
+  ui.dial.open = true;
+  ensureTimerLoop();
+  paintRest();
+  paintDial();
+}
+function hideDial() {
+  ui.dial.open = false;
+  paintRest();
+  paintDial();
+}
+
+// Warmup (5 min on explicit Start session, never logged)
+function startWarmup(secs = WARMUP_SECS) {
+  clearTimeout(warmRangTimer);
+  warmRang = false;
+  ui.warm = { end: Date.now() + secs * 1000, total: secs };
+  scheduleBeep(secs, warmBeeps);
+  openDial('warm');
+}
+function moreWarmup(add = 60) {
+  if (warmRunning()) {
+    const left = (ui.warm.end - Date.now()) / 1000 + add;
+    ui.warm = { end: Date.now() + left * 1000, total: Math.max(ui.warm.total, left) };
+    scheduleBeep(left, warmBeeps);
+    openDial('warm');
+  } else startWarmup(WARMUP_SECS + add);
+}
+function stopWarmup() {
+  ui.warm = null;
+  warmRang = false;
+  clearTimeout(warmRangTimer);
+  stopOsc(warmBeeps);
+  if (ui.dial.kind === 'warm') ui.dial.open = false;
+  paintRest();
+  paintDial();
+}
+
+// Timed exercise set (Plank, Farmer's carry, etc.)
+function startHold({ secs, key, j, name, sub = '', kg = '' }) {
+  const dur = Math.max(5, Math.round(Number(secs) || 30));
+  stopRest();
+  stopWarmup();
+  ui.hold = { running: true, end: Date.now() + dur * 1000, left: dur, total: dur, key, j, name, sub, kg };
+  scheduleBeep(dur, holdBeeps);
+  openDial('hold');
+}
+function toggleHold() {
+  if (!ui.hold) return;
+  if (ui.hold.running) {
+    ui.hold.left = Math.max(0, (ui.hold.end - Date.now()) / 1000);
+    ui.hold.running = false;
+    stopOsc(holdBeeps);
+  } else {
+    ui.hold.running = true;
+    ui.hold.end = Date.now() + ui.hold.left * 1000;
+    if (ui.hold.left > 0) scheduleBeep(ui.hold.left, holdBeeps);
+    ensureTimerLoop();
+  }
+  paintDial();
+}
+function cancelHold() {
+  ui.hold = null;
+  stopOsc(holdBeeps);
+  if (ui.dial.kind === 'hold') ui.dial.open = false;
+  paintRest();
+  paintDial();
+}
+function finishHold(secsOverride = null) {
+  const h = ui.hold;
+  if (!h) return;
+  const elapsed = h.total - holdLeft();
+  const doneSecs = Math.max(1, Math.round(secsOverride ?? (elapsed > 0 ? elapsed : h.total)));
+  ui.hold = null;
+  stopOsc(holdBeeps);
+  gymWrite(h.key, h.j, 'reps', String(doneSecs));
+  const curKg = state.logs[ui.date]?.gym?.[h.key]?.[h.j]?.kg;
+  if ((curKg === undefined || curKg === '') && h.kg) gymWrite(h.key, h.j, 'kg', String(h.kg));
+  const nxt = activeExerciseForRest(h.key);
+  if (nxt.next && nxt.key) ui.openEx = nxt.key;
+  if (ui.gym && ui.gym !== 'cardio') renderSheet();
+  startRest(restLen(), nxt);
+}
+
+let rangTimer = null;
 function clearRang() {
   clearTimeout(rangTimer);
+  restRang = false;
   document.querySelector('#rest')?.classList.remove('rang');
 }
-function startRest(secs = restLen()) {
+function startRest(secs = restLen(), meta = null) {
   clearRang();
-  ui.rest = { end: Date.now() + secs * 1000, total: secs };
-  scheduleBeep(secs);
-  clearInterval(restTick);
-  restTick = setInterval(paintRest, 200);
-  paintRest();
+  if (warmRunning()) stopWarmup();
+  const m = meta || (ui.rest?.label ? { name: ui.rest.label, sub: ui.rest.sub } : activeExerciseForRest(null));
+  ui.rest = { end: Date.now() + secs * 1000, total: secs, label: m.name || 'Rest', sub: m.sub || '' };
+  scheduleBeep(secs, beeps);
+  openDial('rest');
 }
 function stopRest() {
   ui.rest = null;
   clearRang();
   cancelBeep();
-  clearInterval(restTick);
+  if (ui.dial.kind === 'rest') ui.dial.open = false;
   paintRest();
+  paintDial();
 }
 function paintRest() {
-  const box = document.querySelector('#rest');
-  const r = ui.rest;
-  if (r && Date.now() >= r.end) {
-    ui.rest = null;
-    clearInterval(restTick);
-    beeps = [];
+  if (ui.warm && Date.now() >= ui.warm.end) {
+    ui.warm = null;
+    warmBeeps.length = 0;
     navigator.vibrate?.([220, 120, 220]);
-    if (box) { box.classList.add('rang'); clearTimeout(rangTimer); rangTimer = setTimeout(() => { box.classList.remove('rang'); paintRest(); }, 2600); }
+    warmRang = true;
+    clearTimeout(warmRangTimer);
+    warmRangTimer = setTimeout(() => {
+      warmRang = false;
+      if (ui.dial.kind === 'warm') ui.dial.open = false;
+      paintRest();
+      paintDial();
+    }, 2400);
+  }
+  if (ui.hold && ui.hold.running && Date.now() >= ui.hold.end) {
+    holdBeeps.length = 0;
+    navigator.vibrate?.([260, 100, 260]);
+    finishHold(ui.hold.total);
+    return;
+  }
+  const box = document.querySelector('#rest');
+  if (ui.rest && Date.now() >= ui.rest.end) {
+    const prevLabel = ui.rest.label, prevSub = ui.rest.sub;
+    ui.rest = null;
+    beeps.length = 0;
+    restRang = true;
+    ui.lastRestMeta = { label: prevLabel, sub: prevSub };
+    navigator.vibrate?.([220, 120, 220]);
+    if (box) box.classList.add('rang');
+    clearTimeout(rangTimer);
+    rangTimer = setTimeout(() => {
+      restRang = false;
+      box?.classList.remove('rang');
+      if (ui.dial.kind === 'rest' && !restRunning()) ui.dial.open = false;
+      paintRest();
+      paintDial();
+    }, 2600);
   }
   if (!box) return;
-  const left = ui.rest ? Math.max(0, (ui.rest.end - Date.now()) / 1000) : 0;
-  box.classList.toggle('on', Boolean(ui.rest));
-  box.querySelector('#rest-time').textContent = ui.rest ? mmss(Math.ceil(left)) : box.classList.contains('rang') ? 'Go' : mmss(restLen());
-  box.querySelector('#rest-fill').style.width = ui.rest ? `${(left / ui.rest.total) * 100}%` : '0%';
-  box.querySelector('[data-raction="toggle"]').textContent = ui.rest ? 'Skip' : 'Start rest';
+  const hOn = Boolean(ui.hold), wOn = warmRunning(), rOn = restRunning();
+  const on = hOn || wOn || rOn;
+  const left = hOn ? holdLeft() : wOn ? Math.max(0, (ui.warm.end - Date.now()) / 1000) : rOn ? Math.max(0, (ui.rest.end - Date.now()) / 1000) : 0;
+  const total = hOn ? ui.hold.total : wOn ? ui.warm.total : ui.rest?.total || 0;
+  const label = hOn ? `Set · ${ui.hold.name}` : wOn ? 'Warmup' : rOn && ui.rest.label ? `Rest · ${ui.rest.label}` : 'Rest';
+  const canOpen = Boolean(activeDialKind()) && !ui.dial.open;
+  box.classList.toggle('on', on);
+  box.classList.toggle('rang', restRang || warmRang);
+  const topSlot = box.querySelector('.rest-top-left');
+  if (topSlot) {
+    topSlot.innerHTML = canOpen
+      ? `<button class="rest-pill-open" data-daction="open"><span class="rest-label">${esc(label)}</span><span class="rest-expand">Full screen ↗</span></button>`
+      : `<span class="rest-label">${esc(label)}</span>`;
+  }
+  box.querySelector('#rest-time').textContent = on ? mmss(Math.ceil(left)) : restRang || warmRang ? 'Go' : mmss(restLen());
+  box.querySelector('#rest-fill').style.width = on && total ? `${(left / total) * 100}%` : '0%';
+  box.querySelector('[data-raction="toggle"]').textContent = rOn ? 'Skip' : 'Start rest';
 }
 function restBar() {
   return `
     <div class="rest ${ui.rest ? 'on' : ''}" id="rest">
-      <div class="rest-top"><span class="rest-label">Rest</span><span id="rest-time">${mmss(restLen())}</span></div>
+      <div class="rest-top"><span class="rest-top-left"><span class="rest-label">Rest</span></span><span id="rest-time">${mmss(restLen())}</span></div>
       <div class="rest-track"><div id="rest-fill"></div></div>
       <div class="rest-row">
         ${REST_CHOICES.map((s) => `<button class="chip-btn ${restLen() === s ? 'sel' : ''}" data-raction="len" data-s="${s}">${mmss(s)}</button>`).join('')}
@@ -1152,21 +1425,183 @@ function restBar() {
       </div>
     </div>`;
 }
+
+function dialViewSpec() {
+  if (!ui.dial?.open || !ui.dial.kind) return null;
+  const ctx = ui.gym && ui.gym !== 'cardio' ? sheetCtx() : null;
+  const baseColor = ui.dial.kind === 'cardio' ? CARDIO_COLOR
+    : ctx?.b ? tone(catOf(ctx.b.cat)?.color) : DAY_COLORS[dayKey(fromIso(ui.date))];
+
+  if (ui.dial.kind === 'warm') {
+    const on = warmRunning();
+    if (!on && !warmRang) return null;
+    const left = on ? Math.max(0, (ui.warm.end - Date.now()) / 1000) : 0;
+    return {
+      kind: 'warm', sig: `warm|${warmRang}`, tag: 'Warmup', name: 'Warmup',
+      time: warmRang ? 'Go' : mmss(Math.ceil(left)),
+      sub: warmRang ? 'Warmup done · hit your first set' : 'Session started · loosen up',
+      frac: warmRang ? 1 : ui.warm.total ? Math.max(0, Math.min(1, left / ui.warm.total)) : 0,
+      rang: warmRang, accent: 'var(--amber)',
+      controls: `<div class="dial-chips"><button class="chip-btn" data-daction="warm-more">+1 min</button><button class="chip-btn go" data-daction="warm-skip">${warmRang ? 'Done' : 'Skip warmup'}</button></div>`
+    };
+  }
+  if (ui.dial.kind === 'hold') {
+    if (!ui.hold) return null;
+    const left = holdLeft();
+    return {
+      kind: 'hold', sig: `hold|${ui.hold.running}`, tag: ui.hold.running ? 'Timed set' : 'Paused',
+      name: ui.hold.name, time: mmss(Math.ceil(left)),
+      sub: [ui.hold.sub, ui.hold.kg ? `${+ui.hold.kg} kg` : ''].filter(Boolean).join(' · '),
+      frac: ui.hold.total ? Math.max(0, Math.min(1, left / ui.hold.total)) : 0,
+      rang: false, accent: baseColor,
+      controls: `<div class="dial-chips"><button class="chip-btn" data-daction="hold-toggle">${ui.hold.running ? 'Pause' : 'Resume'}</button><button class="chip-btn go" data-daction="hold-done">Log set</button><button class="chip-btn" data-daction="hold-cancel">Cancel</button></div>`
+    };
+  }
+  if (ui.dial.kind === 'rest') {
+    const on = restRunning();
+    if (!on && !restRang) return null;
+    const left = on ? Math.max(0, (ui.rest.end - Date.now()) / 1000) : 0;
+    const label = (ui.rest?.label || ui.lastRestMeta?.label) || ctx?.name || 'Rest';
+    const sub = restRang ? 'Next set!' : (ui.rest?.sub ?? '');
+    return {
+      kind: 'rest', sig: `rest|${restRang}|${restLen()}`, tag: 'Rest', name: label,
+      time: restRang ? 'Go' : mmss(Math.ceil(left)), sub,
+      frac: restRang ? 1 : ui.rest.total ? Math.max(0, Math.min(1, left / ui.rest.total)) : 0,
+      rang: restRang, accent: restRang ? 'var(--mint)' : baseColor,
+      controls: `<div class="dial-chips">${REST_CHOICES.map((s) => `<button class="chip-btn ${restLen() === s ? 'sel' : ''}" data-raction="len" data-s="${s}">${mmss(s)}</button>`).join('')}<button class="chip-btn" data-raction="more">+15 s</button></div><button class="btn primary dial-main" data-daction="rest-skip">${restRang ? 'Done' : 'Skip rest'}</button>`
+    };
+  }
+  if (ui.dial.kind === 'session') {
+    const p = paceInfo();
+    if (!ctx || !p) return null;
+    const over = p.allotted && p.elapsed > p.allotted;
+    const willOver = p.allotted && !p.ended && p.done >= 2 && p.projected > p.allotted;
+    const total = ctx.exercises.reduce((a, ex) => a + (Number(ex.sets) || 1), 0);
+    const done = ctx.exercises.reduce((a, ex) => a + Math.min(exStatus(ui.date, ex).done, Number(ex.sets) || 1), 0);
+    const cap = p.allotted || 3600;
+    return {
+      kind: 'session', sig: `session|${p.ended}`, tag: p.ended ? 'Session ended' : 'Workout time',
+      name: ctx.name, time: hms(p.elapsed),
+      sub: `${done} of ${total} sets${p.allotted ? ` · slot ${mins(p.allotted)}` : ''}`,
+      frac: Math.max(0, Math.min(1, p.elapsed / cap)),
+      rang: false, accent: over ? 'var(--coral)' : willOver ? 'var(--amber)' : 'var(--mint)',
+      controls: `<div class="dial-chips"><button class="chip-btn" data-paction="${p.ended ? 'resume' : 'end'}">${p.ended ? 'Resume session' : 'End session'}</button><button class="chip-btn go" data-daction="hide">Back to sets</button></div>`
+    };
+  }
+  if (ui.dial.kind === 'cardio') {
+    const s = ui.cardio;
+    if (!s) return null;
+    const m = machineOf(s.machine);
+    const el = cardioElapsed();
+    const down = m?.mode === 'down';
+    const shown = down ? Math.ceil(Math.max(0, s.goal - el)) : Math.floor(el);
+    const reached = el >= s.goal;
+    return {
+      kind: 'cardio', sig: `cardio|${s.running}|${reached}`, tag: s.running ? 'Cardio' : 'Cardio paused',
+      name: m?.name || 'Cardio', time: mmss(shown),
+      sub: reached ? `Goal ${mmss(s.goal)} reached` : down ? `Counting down · ${mmss(s.goal)}` : `Goal ${mmss(s.goal)}`,
+      frac: s.goal ? Math.max(0, Math.min(1, down ? (s.goal - el) / s.goal : el / s.goal)) : 0,
+      rang: reached, accent: reached ? 'var(--mint)' : CARDIO_COLOR,
+      controls: `<div class="dial-chips"><button class="chip-btn go" data-caction="toggle">${s.running ? 'Pause' : 'Resume'}</button><button class="chip-btn" data-caction="save">Finish &amp; save</button><button class="chip-btn" data-caction="reset">Reset</button></div>`
+    };
+  }
+  return null;
+}
+
+function paintDial() {
+  const root = document.querySelector('#dial-root');
+  if (!root) return;
+  const v = dialViewSpec();
+  if (!v) {
+    if (!ui.gym && activeDialKind() === 'cardio' && ui.cardio) {
+      const m = machineOf(ui.cardio.machine);
+      const el = cardioElapsed();
+      const shown = m?.mode === 'down' ? Math.ceil(Math.max(0, ui.cardio.goal - el)) : Math.floor(el);
+      const sig = 'pill|cardio';
+      if (ui.dial.sig !== sig) {
+        ui.dial.sig = sig;
+        root.innerHTML = `<button class="float-dial-pill" data-daction="open-cardio"><span class="fp-name"></span><b class="fp-time"></b><em>Dial ↗</em></button>`;
+      }
+      root.querySelector('.fp-name').textContent = m?.name || 'Cardio';
+      root.querySelector('.fp-time').textContent = mmss(shown);
+      return;
+    }
+    if (ui.dial.sig !== '') { ui.dial.sig = ''; root.innerHTML = ''; }
+    return;
+  }
+  if (ui.dial.sig !== v.sig) {
+    ui.dial.sig = v.sig;
+    root.innerHTML = `
+      <div class="dial ${v.rang ? 'rang' : ''}" data-kind="${v.kind}" role="dialog" aria-modal="true" style="--dc:${v.accent}">
+        <div class="dial-top">
+          <span class="dial-tag">${esc(v.tag)}</span>
+          <button class="nav-btn dial-close" data-daction="hide" aria-label="Hide timer">✕</button>
+        </div>
+        <div class="dial-stage">
+          <svg class="dial-svg" viewBox="0 0 280 280" aria-hidden="true">
+            <circle class="dial-track" cx="140" cy="140" r="${DIAL_R}" />
+            <circle class="dial-arc" cx="140" cy="140" r="${DIAL_R}" stroke-dasharray="${DIAL_CIRC}" stroke-dashoffset="${DIAL_CIRC * (1 - v.frac)}" />
+          </svg>
+          <div class="dial-mid">
+            <div class="dial-name"></div>
+            <div class="dial-time"></div>
+            <div class="dial-sub"></div>
+          </div>
+        </div>
+        <div class="dial-controls">${v.controls}</div>
+      </div>`;
+  }
+  const dialEl = root.querySelector('.dial');
+  dialEl.style.setProperty('--dc', v.accent);
+  dialEl.classList.toggle('rang', Boolean(v.rang));
+  root.querySelector('.dial-tag').textContent = v.tag;
+  root.querySelector('.dial-name').textContent = v.name;
+  root.querySelector('.dial-time').textContent = v.time;
+  root.querySelector('.dial-sub').textContent = v.sub || '';
+  root.querySelector('.dial-arc').setAttribute('stroke-dashoffset', String(DIAL_CIRC * (1 - v.frac)));
+}
+
 document.addEventListener('click', (e) => {
+  const d = e.target.closest('[data-daction]');
+  if (d) {
+    switch (d.dataset.daction) {
+      case 'hide': hideDial(); break;
+      case 'open': openDial(); break;
+      case 'open-cardio': openDial('cardio'); break;
+      case 'warm-more': moreWarmup(60); break;
+      case 'warm-skip': stopWarmup(); break;
+      case 'hold-toggle': toggleHold(); break;
+      case 'hold-done': finishHold(); break;
+      case 'hold-cancel': cancelHold(); break;
+      case 'rest-skip': stopRest(); break;
+    }
+    return;
+  }
   const a = e.target.closest('[data-raction]');
   if (!a) return;
   if (a.dataset.raction === 'len') {
     state.settings.rest = Number(a.dataset.s);
     save();
-    document.querySelectorAll('[data-raction="len"]').forEach((b) => b.classList.toggle('sel', b === a));
-    if (restRunning()) startRest(); else paintRest();
+    document.querySelectorAll('[data-raction="len"]').forEach((b) => b.classList.toggle('sel', Number(b.dataset.s) === state.settings.rest));
+    if (restRunning()) startRest(state.settings.rest); else { paintRest(); paintDial(); }
   } else if (a.dataset.raction === 'more') {
-    if (restRunning()) { const left = (ui.rest.end - Date.now()) / 1000 + 15; ui.rest = { end: Date.now() + left * 1000, total: Math.max(ui.rest.total, left) }; scheduleBeep(left); paintRest(); }
-    else startRest(restLen() + 15);
+    if (restRunning()) {
+      const left = (ui.rest.end - Date.now()) / 1000 + 15;
+      ui.rest = { ...ui.rest, end: Date.now() + left * 1000, total: Math.max(ui.rest.total, left) };
+      scheduleBeep(left, beeps);
+      openDial('rest');
+    } else startRest(restLen() + 15);
   } else if (restRunning()) stopRest(); else startRest();
 });
-// Finishing a set (leaving the reps box with a number in it) starts the rest
-document.addEventListener('change', (e) => { if (e.target.dataset.greps !== undefined && e.target.value !== '') startRest(); });
+// Finishing a set (leaving the reps box with a number in it) starts rest with the active/next exercise name
+document.addEventListener('change', (e) => {
+  if (e.target.dataset.greps !== undefined && e.target.value !== '') {
+    const key = e.target.closest('.ex')?.dataset.ex;
+    const nxt = activeExerciseForRest(key);
+    if (nxt.next && nxt.key) { ui.openEx = nxt.key; renderSheet(); }
+    startRest(restLen(), nxt);
+  }
+});
 
 // ---------- Cardio ----------
 // A daily cardio session with a timer. Machines marked "down" count down from the chosen time
@@ -1226,6 +1661,8 @@ function saveCardio(secs) {
   clearInterval(cardioTick);
   stopCBeeps();
   ui.cardio = null;
+  if (ui.dial.kind === 'cardio') ui.dial.open = false;
+  paintDial();
   save();
   const full = log.cardio.status === 'done';
   toast(full ? `Cardio done: ${log.cardio.name} ${mmss(log.cardio.secs)}` : `Saved ${mmss(log.cardio.secs)} of ${mmss(log.cardio.goal)}`);
@@ -1242,6 +1679,7 @@ function paintCardio() {
     navigator.vibrate?.([300, 120, 300, 120, 300]);
     if (m?.mode === 'down') { saveCardio(s.goal); return; } // a countdown ends itself
   }
+  paintDial();
   const t = document.querySelector('#c-time');
   if (!t) return;
   t.textContent = m?.mode === 'down' ? mmss(Math.ceil(Math.max(0, s.goal - el))) : mmss(Math.floor(el));
@@ -1287,6 +1725,7 @@ function renderCardioSheet() {
         <div class="c-time" id="c-time">${m?.mode === 'down' ? mmss(Math.ceil(Math.max(0, s.goal - elapsed))) : mmss(Math.floor(elapsed))}</div>
         <div class="muted small">${m?.mode === 'down' ? `Counting down from ${mmss(s.goal)}` : `Stopwatch, goal ${mmss(s.goal)}`}</div>
         <div class="rest-track"><div id="c-fill" style="width:${Math.min(100, (elapsed / s.goal) * 100)}%"></div></div>
+        ${started && !ui.dial?.open ? '<button class="chip-btn" style="margin-top:10px" data-daction="open-cardio">Open circular dial ↗</button>' : ''}
       </div>
       <div class="c-actions">
         <button class="btn primary" data-caction="toggle">${s.running ? 'Pause' : started ? 'Resume' : 'Start'}</button>
@@ -1304,13 +1743,14 @@ document.addEventListener('click', (e) => {
     case 'len': s.goal = Number(a.dataset.m) * 60; s.custom = false; break;
     case 'custom': s.custom = true; break;
     case 'toggle':
-      if (s.running) { s.acc = cardioElapsed(); s.running = false; clearInterval(cardioTick); stopCBeeps(); }
+      if (s.running) { s.acc = cardioElapsed(); s.running = false; clearInterval(cardioTick); stopCBeeps(); paintDial(); }
       else {
         s.running = true; s.startedAt = Date.now();
         stopCBeeps();
         if (s.goal - s.acc > 0) cBeeps = makeBeeps(s.goal - s.acc);
         clearInterval(cardioTick);
         cardioTick = setInterval(paintCardio, 250);
+        openDial('cardio');
       }
       break;
     case 'save': saveCardio(cardioElapsed()); return;
@@ -1318,10 +1758,12 @@ document.addEventListener('click', (e) => {
     case 'reset':
       if (!confirm('Reset the timer? The time so far is not saved.')) return;
       clearInterval(cardioTick); stopCBeeps(); ui.cardio = null;
+      if (ui.dial.kind === 'cardio') ui.dial.open = false;
+      paintDial();
       break;
     default: return;
   }
-  renderCardioSheet();
+  if (ui.gym === 'cardio') renderCardioSheet();
   if (a.dataset.caction === 'custom') { const i = $('#c-custom'); i?.focus(); i?.select(); }
 });
 document.addEventListener('input', (e) => {

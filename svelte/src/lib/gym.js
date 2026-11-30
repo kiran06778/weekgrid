@@ -15,10 +15,15 @@ import { uid, blocksOn, workoutFor, logFor, ensureLog } from './model.js';
 export const KG_STEP = 2.5;
 export const SLACK = 60; // seconds beyond the chosen rest before a gap counts as slow
 export const REST_CHOICES = [60, 90, 120];
+export const WARMUP_SECS = 300; // 5-minute warmup when starting a session explicitly
 export const PACK_DEFAULT = ['Water bottle', 'Towel', 'Phone', 'Earphones', 'Keys', 'Wallet or ID card', 'Locker emptied'];
 
 export const exKey = (name) => String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
 export const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
+export const hms = (s) => {
+  const sec = Math.max(0, Math.floor(s));
+  return sec >= 3600 ? `${Math.floor(sec / 3600)}:${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}` : mmss(sec);
+};
 export const mins = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m` : mmss(Math.max(0, Math.round(s))));
 export const fmtKg = (v) => (v === '' || v === undefined || v === null ? '–' : `${+v} kg`);
 export const restLen = (state) => Number(state.settings.rest) || 90;
@@ -93,19 +98,75 @@ export function exStatus(state, dIso, ex) {
   return { done, total: Math.max(planned(ex), (gymLog(state, dIso)[key] || []).length) };
 }
 
-// What a sheet shows: a gym block's workout plus today's extra exercises, or just the extras ('free').
+// Workout for a date: an explicit per-day override (`logs[dIso].workout`) beats the block's
+// scheduled workout; on rest days (`b === null`), returns the override if one was picked.
+export function dayWorkout(state, dIso, b) {
+  const ov = logFor(state, dIso).workout;
+  const picked = ov ? (state.workouts || []).find((x) => x.id === ov) : null;
+  if (b) return picked || workoutFor(state, b);
+  return picked || null;
+}
+
+export function setDayWorkout(state, dIso, workoutId, scheduledId = null) {
+  if (!workoutId || workoutId === scheduledId) {
+    if (state.logs[dIso]) delete state.logs[dIso].workout;
+  } else {
+    ensureLog(state, dIso).workout = workoutId;
+  }
+}
+
+// What a sheet shows: a gym block's workout (or per-day switch) plus today's extra exercises,
+// or a workout picked onto a rest day / extras ('free').
 export function sheetCtx(state, dIso, gymId, today) {
   const b = gymId === 'free' ? null : blocksOn(state, dIso, today).find((x) => x.id === gymId);
-  const w = b ? workoutFor(state, b) : null;
+  const scheduled = b ? workoutFor(state, b) : null;
+  const w = b ? dayWorkout(state, dIso, b) : dayWorkout(state, dIso, null);
   if (gymId !== 'free' && !w) return null;
   const extra = (logFor(state, dIso).extra || []).map((x) => ({ ...x, extra: true }));
-  return { b, name: w ? w.name : 'Extra workout', exercises: [...(w ? w.exercises : []), ...extra] };
+  return {
+    b,
+    name: w ? w.name : 'Extra workout',
+    workoutId: w?.id || null,
+    scheduledId: scheduled?.id || null,
+    switched: Boolean(w && w.id !== (scheduled?.id || null)),
+    exercises: [...(w ? w.exercises : []), ...extra]
+  };
 }
 
 export function progress(state, dIso, ctx) {
   let done = 0, total = 0;
   for (const ex of ctx.exercises) { total += planned(ex); done += Math.min(exStatus(state, dIso, ex).done, planned(ex)); }
   return { done, total };
+}
+
+// Which exercise the rest dial should show right now: the same exercise if sets remain, else the
+// next unfinished exercise in the workout (wrapping around if an earlier one was skipped).
+export function activeExercise(state, dIso, ctx, justKey = null, fallbackKey = null) {
+  const exs = ctx?.exercises || [];
+  if (!exs.length) return { name: ctx?.name || 'Rest', sub: '', next: false, key: null };
+  const openSetOf = (ex) => {
+    const key = exKey(ex.name);
+    const sets = setsFor(state, dIso, key, planned(ex));
+    const j = sets.findIndex((x) => !filled(x));
+    return j === -1 ? null : { ex, key, j, total: sets.length };
+  };
+  const focusKey = justKey || fallbackKey;
+  const idx = focusKey ? exs.findIndex((ex) => exKey(ex.name) === focusKey) : -1;
+  if (idx >= 0) {
+    const cur = openSetOf(exs[idx]);
+    if (cur) return { name: cur.ex.name, sub: `Set ${cur.j + 1} of ${cur.total}`, next: false, key: cur.key };
+    const order = [...exs.slice(idx + 1), ...exs.slice(0, idx)];
+    for (const ex of order) {
+      const nx = openSetOf(ex);
+      if (nx) return { name: nx.ex.name, sub: `Up next · Set ${nx.j + 1} of ${nx.total}`, next: true, key: nx.key };
+    }
+    return { name: exs[idx].name, sub: 'All sets logged', next: false, key: focusKey };
+  }
+  for (const ex of exs) {
+    const nx = openSetOf(ex);
+    if (nx) return { name: nx.ex.name, sub: `Set ${nx.j + 1} of ${nx.total}`, next: false, key: nx.key };
+  }
+  return { name: exs[0].name, sub: 'All sets logged', next: false, key: exKey(exs[0].name) };
 }
 
 export function startSession(state, dIso, sesKey, now = Date.now()) {
@@ -235,6 +296,13 @@ export const KG_PRESETS = Array.from({ length: KG_MAX / KG_STEP }, (_, i) => +((
 export function repButtons(target, unit) {
   if (unit === 's') return [];
   return Array.from({ length: target && target > 10 ? 15 : 10 }, (_, i) => i + 1);
+}
+// Second buttons for timed holds (10..60+ in 5 s steps) when logging manually without the dial.
+export function secButtons(target) {
+  const max = Math.max(60, (Number(target) || 30) + 20);
+  const out = [];
+  for (let s = 10; s <= max; s += 5) out.push(s);
+  return out;
 }
 // Preset weights plus any custom ones the user added, sorted.
 export function kgList(state) {

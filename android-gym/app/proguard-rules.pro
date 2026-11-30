@@ -1,0 +1,4 @@
+-keepattributes *Annotation*, InnerClasses
+-keepclassmembers class dev.weekgrid.gym.** { *** Companion; }
+-keepclasseswithmembers class dev.weekgrid.gym.** { kotlinx.serialization.KSerializer serializer(...); }
+-keep,includedescriptorclasses class dev.weekgrid.gym.**$$serializer { *; }

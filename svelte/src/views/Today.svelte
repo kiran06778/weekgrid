@@ -6,6 +6,7 @@
   import { dayColor, catColor, cardioColor } from '../lib/theme.svelte.js';
   import { iso, fromIso, addDays, dayKey, mondayOf, hours, fmtH } from '../lib/dates.js';
   import { blocksOn, catOf, isTracked, logFor, setMark, setNote, workoutFor } from '../lib/model.js';
+  import { dayWorkout } from '../lib/gym.js';
   import { dayStats, streak, counts, clock } from '../lib/stats.js';
   import { store, ui, save } from '../lib/store.svelte.js';
   import { slide } from '../lib/transitions.js';
@@ -95,6 +96,7 @@
 
   const extraN = $derived((log.extra || []).length);
   const gymDay = $derived(blocks.some((b) => isTracked(s, b) && workoutFor(s, b)));
+  const freeW = $derived(!gymDay ? dayWorkout(s, ui.date, null) : null);
 
   function note(e) { setNote(s, ui.date, e.currentTarget.value); save(); }
 
@@ -158,12 +160,13 @@
       {@const c = catOf(s, b.cat)}
       {@const tr = isTracked(s, b)}
       {@const m = log.marks[b.id]}
-      {@const w = tr && workoutFor(s, b)}
+      {@const schedW = tr && workoutFor(s, b)}
+      {@const w = tr && dayWorkout(s, ui.date, b)}
       <div class="block {tr ? `st-${m || 'none'}` : 'fixed'}" data-bid={b.id} style:--c={catColor(c?.color)} style:--i={i}>
         <div class="time"><span>{b.start}</span> <span class="to">{b.end}</span></div>
         {#snippet inner()}
           <div class="title">{b.title || 'Untitled'}</div>
-          {#if tr}<div class="meta"><b>{c?.name || 'No category'}</b>{fmtH(hours(b))}{#if w}<span class="open-wo">{w.exercises.length} exercises ›</span>{/if}</div>{/if}
+          {#if tr}<div class="meta"><b>{c?.name || 'No category'}</b>{fmtH(hours(b))}{#if w}<span class="open-wo">{w && schedW && w.id !== schedW.id ? `${w.name} · ` : ''}{w.exercises.length} exercises ›</span>{/if}</div>{/if}
         {/snippet}
         {#if w}
           <button class="block-main" onclick={() => openGym(b.id)} aria-label="Open {w.name} workout">{@render inner()}</button>
@@ -187,8 +190,8 @@
   <div class="extras">
     {#if !gymDay}<CardioCard dIso={ui.date} onopen={() => openGym('cardio')} />{/if}
     <button class="extra-card" style:--c={dayColor(key)} onclick={() => openGym('free')}>
-      <span class="xc-title">{extraN ? 'Extra workout' : '+ Extra workout'}</span>
-      <span class="xc-sub">{extraN ? `${extraN} ${extraN === 1 ? 'exercise' : 'exercises'} added` : 'Add any exercise by name'}</span>
+      <span class="xc-title">{freeW ? freeW.name : extraN ? 'Extra workout' : '+ Extra workout'}</span>
+      <span class="xc-sub">{freeW ? `${freeW.exercises.length + extraN} exercises · switched for today` : extraN ? `${extraN} ${extraN === 1 ? 'exercise' : 'exercises'} added` : 'Pick a workout or add exercises'}</span>
     </button>
   </div>
 

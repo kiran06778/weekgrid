@@ -1,0 +1,205 @@
+package dev.weekgrid.gym.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.weekgrid.gym.Store
+import dev.weekgrid.gym.dayKey
+import dev.weekgrid.gym.exercisesFor
+import dev.weekgrid.gym.iso
+import dev.weekgrid.gym.mmss
+import dev.weekgrid.gym.progress
+import dev.weekgrid.gym.workoutFor
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+
+val FULL_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, d MMM")
+val SHORT_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE d MMM")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
+    val today = LocalDate.now()
+    var selS by rememberSaveable { mutableStateOf(iso(today)) }
+    val sel = LocalDate.parse(selS)
+    val st = store.state
+    var cardio by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+        Spacer(Modifier.height(14.dp))
+        T(if (sel == today) "Today" else if (sel == today.minusDays(1)) "Yesterday" else if (sel == today.plusDays(1)) "Tomorrow" else sel.format(DateTimeFormatter.ofPattern("EEEE")), 34.sp, weight = FontWeight.Bold)
+        T(sel.format(DateTimeFormatter.ofPattern("d MMMM yyyy")), 14.sp, C.muted)
+        Spacer(Modifier.height(16.dp))
+        WeekStrip(store, sel, today) { selS = iso(it); picking = false }
+        Spacer(Modifier.height(16.dp))
+
+        AnimatedContent(sel, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) }, label = "day") { d ->
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val w = workoutFor(st, d)
+                val log = st.logs[iso(d)]
+                val exs = exercisesFor(st, d)
+                val p = progress(st, d)
+                if (w == null && exs.isEmpty() || picking) {
+                    Panel {
+                        T(if (picking) "Pick a workout" else "Rest day", 22.sp, weight = FontWeight.Bold)
+                        T(if (picking) "Only changes this day." else "Nothing planned. Recover, or train anyway.", 14.sp, C.muted)
+                        Spacer(Modifier.height(14.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            st.workouts.forEach { wk -> Chip(wk.name, w?.id == wk.id, { store.pickWorkout(iso(d), wk.id); picking = false }) }
+                            if (picking && st.schedule[dayKey(d)] == null) Chip("Rest", w == null, { store.pickWorkout(iso(d), null); picking = false }, color = C.muted)
+                        }
+                        if (picking) { Spacer(Modifier.height(10.dp)); Btn("Cancel", { picking = false }, small = true) }
+                    }
+                } else {
+                    Panel(border = if (log?.done == true) C.mint.copy(alpha = .5f) else C.line) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                T(w?.name ?: "Extra workout", 24.sp, weight = FontWeight.Bold)
+                                T("${exs.size} exercises · ${p.total} sets", 14.sp, C.muted)
+                            }
+                            T("Change", 13.sp, C.muted, FontWeight.SemiBold, Modifier.clip(RoundedCornerShape(8.dp)).clickable { picking = true }.padding(8.dp))
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Bar(if (p.total > 0) p.done.toFloat() / p.total else 0f, if (log?.done == true) C.mint else C.gym)
+                        Spacer(Modifier.height(6.dp))
+                        T(
+                            when {
+                                log?.done == true -> "Done · ${p.done} of ${p.total} sets" + (duration(log.start, log.end)?.let { " · $it" } ?: "")
+                                p.done > 0 -> "${p.done} of ${p.total} sets logged"
+                                else -> "Not started"
+                            }, 13.sp, C.muted,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        exs.take(8).forEach { ex ->
+                            Row(Modifier.padding(vertical = 3.dp)) {
+                                T(ex.name, 14.sp, C.text, modifier = Modifier.weight(1f), maxLines = 1)
+                                T("${ex.sets} × ${ex.heavy?.let { "$it / ${ex.reps}" } ?: ex.reps}", 13.sp, C.muted)
+                            }
+                        }
+                        if (exs.size > 8) T("+ ${exs.size - 8} more", 13.sp, C.muted)
+                        Spacer(Modifier.height(16.dp))
+                        Btn(
+                            when { log?.done == true -> "View workout"; p.done > 0 -> "Continue"; else -> "Start workout" },
+                            { open(d) }, Modifier.fillMaxWidth(), primary = log?.done != true,
+                        )
+                    }
+                }
+                CardioCard(store, d) {
+                    if (store.cardioRun?.running == true) store.openDial("cardio") else cardio = true
+                }
+                if (d.isAfter(today)) T("Logging works on any day, including ahead.", 12.sp, C.dim, modifier = Modifier.padding(start = 4.dp))
+                Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+    if (cardio) CardioDialog(store, sel) { cardio = false }
+}
+
+fun duration(start: Long?, end: Long?): String? {
+    if (start == null || end == null || end <= start) return null
+    val m = (end - start) / 60000
+    return if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m"
+}
+
+@Composable
+fun WeekStrip(store: Store, sel: LocalDate, today: LocalDate, pick: (LocalDate) -> Unit) {
+    val monday = sel.minusDays((sel.dayOfWeek.value - 1).toLong())
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        T("‹", 26.sp, C.muted, modifier = Modifier.clip(CircleShape).clickable { pick(sel.minusWeeks(1)) }.padding(horizontal = 8.dp))
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            (0..6).forEach { i ->
+                val d = monday.plusDays(i.toLong())
+                val isSel = d == sel
+                val log = store.state.logs[iso(d)]
+                val p = progress(store.state, d)
+                val dot: Color? = when {
+                    log?.done == true -> C.mint
+                    p.done > 0 -> C.gym
+                    workoutFor(store.state, d) != null -> C.dim
+                    else -> null
+                }
+                val shape = RoundedCornerShape(12.dp)
+                Column(
+                    Modifier.weight(1f).clip(shape).background(if (isSel) C.raise2 else C.bg)
+                        .border(1.dp, if (isSel) C.gym.copy(alpha = .6f) else if (d == today) C.line else C.bg, shape)
+                        .clickable { pick(d) }.padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    T(d.format(DateTimeFormatter.ofPattern("EEEEE")), 11.sp, if (isSel) C.text else C.muted, FontWeight.SemiBold)
+                    T(d.dayOfMonth.toString(), 16.sp, if (isSel) C.text else C.muted, FontWeight.Bold)
+                    Box(Modifier.padding(top = 4.dp).size(5.dp).clip(CircleShape).background(dot ?: Color.Transparent))
+                }
+            }
+        }
+        T("›", 26.sp, C.muted, modifier = Modifier.clip(CircleShape).clickable { pick(sel.plusWeeks(1)) }.padding(horizontal = 8.dp))
+    }
+    if (ChronoUnit.WEEKS.between(today.minusDays((today.dayOfWeek.value - 1).toLong()), monday) != 0L || sel != today) {
+        T("Back to today", 13.sp, C.gym, FontWeight.SemiBold, Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable { pick(today) }.padding(4.dp))
+    }
+}
+
+@Composable
+fun CardioCard(store: Store, d: LocalDate, open: () -> Unit) {
+    val st = store.state
+    val plan = st.cardioPlan[dayKey(d)]
+    val saved = st.logs[iso(d)]?.cardio
+    val run = store.cardioRun?.takeIf { it.date == iso(d) }
+    if (st.machines.isEmpty()) return
+    val m = st.machines.find { it.id == (run?.machine ?: saved?.machine ?: plan?.machine) } ?: st.machines.first()
+    Panel(Modifier.clickable(onClick = open)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Label("Cardio")
+                T(m.name, 18.sp, weight = FontWeight.Bold)
+                T(
+                    when {
+                        run != null -> if (run.running) "Running…" else "Paused"
+                        saved != null -> "${mmss(saved.secs.toLong())} of ${saved.goal / 60} min · ${saved.status}"
+                        plan != null -> "Recommended: ${plan.min} min"
+                        else -> "Not planned today"
+                    }, 13.sp, if (saved?.status == "done") C.mint else C.muted,
+                )
+            }
+            val statusColor = when (saved?.status) { "done" -> C.mint; "partial" -> C.amber; "missed" -> C.coral; else -> C.dim }
+            Box(Modifier.size(10.dp).clip(CircleShape).background(if (run != null) C.sky else statusColor))
+            Spacer(Modifier.width(4.dp))
+        }
+    }
+}

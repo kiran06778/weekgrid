@@ -1,0 +1,313 @@
+package dev.weekgrid.gym
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.time.LocalDate
+
+val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = false }
+
+@Serializable
+private data class Seed(val workouts: List<Workout>, val schedule: Map<String, String> = emptyMap(), val cardio: SeedCardio? = null)
+
+@Serializable
+private data class SeedCardio(val machines: List<Machine> = emptyList(), val plan: Map<String, CardioPlan> = emptyMap())
+
+@Serializable
+private data class Saved(
+    val state: AppState,
+    val cardioRun: CardioRun? = null,
+    val restEnd: Long = 0,
+    val restLen: Int = 0,
+    val restLabel: String = "",
+    val restSub: String = "",
+    val holdRun: HoldRun? = null,
+)
+
+/** All app state lives here. Every change is saved to a file on the phone shortly after. */
+class Store(private val ctx: Context) {
+    var state by mutableStateOf(AppState())
+        private set
+    var cardioRun by mutableStateOf<CardioRun?>(null)
+    var restEnd by mutableStateOf(0L)     // epoch ms when the rest timer finishes; 0 = off
+        private set
+    var restLen by mutableStateOf(0)
+        private set
+    var restLabel by mutableStateOf("")
+        private set
+    var restSub by mutableStateOf("")
+        private set
+
+    // Warmup timer (5 min on explicit Start session, never logged to DayLog)
+    var warmEnd by mutableStateOf(0L)
+        private set
+    var warmLen by mutableStateOf(WARMUP_SECS)
+        private set
+
+    // Timed exercise set (Plank, Farmer's carry, etc.)
+    var holdRun by mutableStateOf<HoldRun?>(null)
+        private set
+
+    // Full-screen circular dial state: "warm" | "hold" | "rest" | "session" | "cardio"
+    var dialKind by mutableStateOf("")
+        private set
+    var dialOpen by mutableStateOf(false)
+        private set
+
+    private val file = File(ctx.filesDir, "weekgrid-gym.json")
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var pending: Job? = null
+
+    init {
+        val saved = runCatching { json.decodeFromString<Saved>(file.readText()) }.getOrNull()
+        if (saved != null) {
+            state = saved.state
+            cardioRun = saved.cardioRun
+            restEnd = saved.restEnd
+            restLen = saved.restLen
+            restLabel = saved.restLabel
+            restSub = saved.restSub
+            holdRun = saved.holdRun
+            val active = activeDialKind()
+            if (active.isNotEmpty() && (holdRun != null || restEnd > System.currentTimeMillis() || cardioRun?.running == true)) {
+                dialKind = active
+                dialOpen = true
+            }
+        } else {
+            state = seedState()
+        }
+    }
+
+    fun seedState(): AppState {
+        val seed = runCatching { json.decodeFromString<Seed>(ctx.assets.open("seed.json").bufferedReader().readText()) }.getOrNull()
+            ?: return AppState()
+        return AppState(workouts = seed.workouts, schedule = seed.schedule, machines = seed.cardio?.machines ?: emptyList(), cardioPlan = seed.cardio?.plan ?: emptyMap())
+    }
+
+    private fun persist() {
+        pending?.cancel()
+        val snap = Saved(state, cardioRun, restEnd, restLen, restLabel, restSub, holdRun)
+        pending = scope.launch {
+            delay(250)
+            val tmp = File(file.path + ".tmp")
+            tmp.writeText(json.encodeToString(Saved.serializer(), snap))
+            tmp.renameTo(file)
+        }
+    }
+
+    fun update(f: (AppState) -> AppState) { state = f(state); persist() }
+    fun setRun(r: CardioRun?) {
+        cardioRun = r
+        if (r == null && dialKind == "cardio") dialOpen = false
+        persist()
+    }
+
+    // ---- Dial helpers ----
+    fun activeDialKind(now: Long = System.currentTimeMillis()): String = when {
+        holdRun != null -> "hold"
+        warmEnd > now -> "warm"
+        restEnd > now -> "rest"
+        cardioRun != null && (cardioRun!!.running || cardioRun!!.acc > 0) -> "cardio"
+        else -> ""
+    }
+
+    fun openDial(kind: String = activeDialKind()) {
+        if (kind.isEmpty()) return
+        dialKind = kind
+        dialOpen = true
+    }
+
+    fun hideDial() { dialOpen = false }
+    fun openSessionDial() { dialKind = "session"; dialOpen = true }
+
+    // ---- Day log helpers ----
+    private fun AppState.withLog(date: String, f: (DayLog) -> DayLog) = copy(logs = logs + (date to f(logs[date] ?: DayLog())))
+
+    fun writeSet(date: String, key: String, j: Int, kg: String? = null, reps: String? = null, now: Long = System.currentTimeMillis()) = update { st ->
+        st.withLog(date) { log ->
+            val arr = (log.gym[key] ?: emptyList()).toMutableList()
+            while (arr.size <= j) arr.add(SetLog())
+            var s = arr[j]
+            if (kg != null) s = s.copy(kg = kg)
+            if (reps != null) s = s.copy(reps = reps, at = if (reps.isBlank()) 0 else if (s.at == 0L) now else s.at)
+            arr[j] = s
+            log.copy(gym = log.gym + (key to arr), start = log.start ?: if (reps?.isNotBlank() == true) now else null)
+        }
+    }
+
+    fun clearSet(date: String, key: String, j: Int) = update { st ->
+        st.withLog(date) { log ->
+            val arr = (log.gym[key] ?: emptyList()).toMutableList()
+            if (j < arr.size) arr[j] = SetLog()
+            log.copy(gym = log.gym + (key to arr))
+        }
+    }
+
+    fun deleteSet(date: String, key: String, j: Int) = update { st ->
+        st.withLog(date) { log ->
+            val arr = (log.gym[key] ?: emptyList()).toMutableList()
+            if (j < arr.size) arr.removeAt(j)
+            log.copy(gym = log.gym + (key to arr))
+        }
+    }
+
+    fun addSet(date: String, key: String, n: Int) = update { st ->
+        st.withLog(date) { log ->
+            val arr = (log.gym[key] ?: emptyList()).toMutableList()
+            while (arr.size < n + 1) arr.add(SetLog())
+            log.copy(gym = log.gym + (key to arr))
+        }
+    }
+
+    fun setMode(date: String, key: String, mode: String) = update { st -> st.withLog(date) { it.copy(mode = it.mode + (key to mode)) } }
+
+    fun addExtra(date: String, ex: Exercise) = update { st -> st.withLog(date) { it.copy(extra = it.extra + ex) } }
+
+    fun removeExtra(date: String, key: String) = update { st ->
+        st.withLog(date) { log -> log.copy(extra = log.extra.filter { exKey(it.name) != key }, gym = log.gym - key) }
+    }
+
+    fun pickWorkout(date: String, id: String?) = update { st -> st.withLog(date) { it.copy(workoutId = id) } }
+
+    fun finish(date: String) = update { st -> st.withLog(date) { it.copy(done = true, end = it.end ?: System.currentTimeMillis()) } }
+    fun reopen(date: String) = update { st -> st.withLog(date) { it.copy(done = false, end = null) } }
+    fun endSessionClock(date: String) = update { st -> st.withLog(date) { it.copy(end = System.currentTimeMillis()) } }
+    fun resumeSessionClock(date: String) = update { st -> st.withLog(date) { it.copy(end = null) } }
+
+    fun addCustomKg(v: Double) = update { st ->
+        if (v in KG_PRESETS || v in st.settings.kgCustom) st else st.copy(settings = st.settings.copy(kgCustom = st.settings.kgCustom + v))
+    }
+
+    fun saveCardio(date: String, machine: Machine, goal: Int, secs: Int) = update { st ->
+        st.withLog(date) { it.copy(cardio = CardioLog(machine.id, machine.name, goal, secs, cardioStatus(secs, goal))) }
+    }
+
+    // ---- Session start + 5-min warmup (warmup is never logged) ----
+    fun startSessionWithWarmup(date: String, now: Long = System.currentTimeMillis()) {
+        update { st -> st.withLog(date) { it.copy(start = it.start ?: now, end = null) } }
+        warmLen = WARMUP_SECS
+        warmEnd = now + WARMUP_SECS * 1000L
+        dialKind = "warm"
+        dialOpen = true
+    }
+
+    fun addWarmup(secs: Int) {
+        val now = System.currentTimeMillis()
+        if (warmEnd > now) {
+            warmEnd += secs * 1000L
+            warmLen = maxOf(warmLen, ((warmEnd - now + 999) / 1000).toInt())
+        } else {
+            warmLen = WARMUP_SECS + secs
+            warmEnd = now + warmLen * 1000L
+        }
+        dialKind = "warm"
+        dialOpen = true
+    }
+
+    fun stopWarmup() {
+        warmEnd = 0L
+        if (dialKind == "warm") dialOpen = false
+    }
+
+    // ---- Timed exercise set ----
+    fun startHold(
+        date: String, key: String, j: Int, name: String, sub: String,
+        secs: Int, kg: String = "", restSecs: Int = state.settings.rest,
+        now: Long = System.currentTimeMillis(),
+    ) {
+        val dur = secs.coerceAtLeast(5)
+        stopRest()
+        stopWarmup()
+        holdRun = HoldRun(
+            date = date, key = key, j = j, name = name, sub = sub, kg = kg,
+            total = dur, end = now + dur * 1000L, leftMs = dur * 1000L, running = true, restSecs = restSecs,
+        )
+        dialKind = "hold"
+        dialOpen = true
+        persist()
+    }
+
+    fun toggleHold(now: Long = System.currentTimeMillis()) {
+        val h = holdRun ?: return
+        holdRun = if (h.running) {
+            h.copy(running = false, leftMs = (h.end - now).coerceAtLeast(0L))
+        } else {
+            h.copy(running = true, end = now + h.leftMs)
+        }
+        persist()
+    }
+
+    fun cancelHold() {
+        holdRun = null
+        if (dialKind == "hold") dialOpen = false
+        persist()
+    }
+
+    fun finishHold(secsOverride: Int? = null, now: Long = System.currentTimeMillis()): ActiveEx? {
+        val h = holdRun ?: return null
+        val leftMs = if (h.running) (h.end - now).coerceAtLeast(0L) else h.leftMs
+        val elapsedSecs = h.total - ((leftMs + 999) / 1000).toInt()
+        val doneSecs = (secsOverride ?: if (elapsedSecs > 0) elapsedSecs else h.total).coerceAtLeast(1)
+        holdRun = null
+        writeSet(h.date, h.key, h.j, kg = h.kg.ifBlank { null }, reps = doneSecs.toString(), now = now)
+        val exs = exercisesFor(state, LocalDate.parse(h.date))
+        val nxt = activeExercise(state, h.date, exs, h.key)
+        startRest(h.restSecs, nxt.name, nxt.sub, now = now)
+        return nxt
+    }
+
+    // ---- Rest timer ----
+    fun startRest(secs: Int, label: String = restLabel, sub: String = restSub, now: Long = System.currentTimeMillis()) {
+        if (warmEnd > 0) warmEnd = 0L
+        restLen = secs
+        restEnd = now + secs * 1000L
+        if (label.isNotBlank()) { restLabel = label; restSub = sub }
+        dialKind = "rest"
+        dialOpen = true
+        persist()
+    }
+
+    fun setRestDefault(secs: Int) {
+        update { it.copy(settings = it.settings.copy(rest = secs)) }
+        if (restEnd > System.currentTimeMillis()) startRest(secs)
+    }
+
+    fun addRest(secs: Int) {
+        val now = System.currentTimeMillis()
+        if (restEnd > now) {
+            restEnd += secs * 1000L
+            restLen = maxOf(restLen, ((restEnd - now + 999) / 1000).toInt())
+            dialKind = "rest"
+            dialOpen = true
+            persist()
+        } else {
+            startRest(state.settings.rest + secs)
+        }
+    }
+
+    fun stopRest() {
+        restEnd = 0L
+        if (dialKind == "rest") dialOpen = false
+        persist()
+    }
+
+    // ---- Backup ----
+    fun export(): String = json.encodeToString(AppState.serializer(), state)
+    fun import(text: String): Boolean {
+        val st = runCatching { json.decodeFromString<AppState>(text) }.getOrNull() ?: return false
+        if (st.workouts.isEmpty() && st.logs.isEmpty()) return false
+        update { st }
+        return true
+    }
+    fun resetWorkouts() = update { it.copy(workouts = seedState().workouts, schedule = seedState().schedule) }
+}

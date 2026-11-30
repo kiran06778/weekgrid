@@ -1,0 +1,340 @@
+{
+ "workouts": [
+  {
+   "id": "pushA",
+   "name": "Push A",
+   "exercises": [
+    {
+     "name": "Flat barbell bench",
+     "sets": 4,
+     "reps": "8-10",
+     "heavy": "4-6",
+     "cue": "Shoulder blades pinned, feet planted, bar to mid-chest"
+    },
+    {
+     "name": "Shoulder press",
+     "sets": 3,
+     "reps": "10-12",
+     "heavy": "6-8",
+     "cue": "Ribs down, no back arch, press straight up"
+    },
+    {
+     "name": "Incline dumbbell press",
+     "sets": 3,
+     "reps": "10-12",
+     "heavy": "6-8",
+     "cue": "Lower into a deep stretch, elbows about 45\u00b0"
+    },
+    {
+     "name": "Lateral raise",
+     "sets": 3,
+     "reps": "12-15",
+     "form": true,
+     "cue": "Lead with the elbows, stop at shoulder height, no swinging"
+    },
+    {
+     "name": "Cable pushdown",
+     "sets": 3,
+     "reps": "12-15",
+     "form": true,
+     "cue": "Elbows pinned to your sides, full lockout, slow on the way up"
+    },
+    {
+     "name": "Skull crusher",
+     "sets": 3,
+     "reps": "10-12",
+     "form": true,
+     "cue": "Upper arms still, lower behind the head for the stretch; easy on the elbows"
+    }
+   ]
+  },
+  {
+   "id": "pullA",
+   "name": "Pull A",
+   "exercises": [
+    {
+     "name": "Lat pulldown",
+     "sets": 4,
+     "reps": "10-12",
+     "heavy": "6-8",
+     "cue": "Chest up, elbows to your back pockets, full stretch at the top"
+    },
+    {
+     "name": "Barbell row",
+     "sets": 3,
+     "reps": "10-12",
+     "heavy": "6-8",
+     "cue": "Flat back, bar to the lower ribs, no hip swing"
+    },
+    {
+     "name": "Face pull",
+     "sets": 3,
+     "reps": "15-20",
+     "form": true,
+     "cue": "Pull to eye level, thumbs back, squeeze the rear delts"
+    },
+    {
+     "name": "Barbell curl",
+     "sets": 3,
+     "reps": "10-12",
+     "heavy": "6-8",
+     "cue": "Elbows fixed, no swinging, 2-second lowering"
+    },
+    {
+     "name": "Incline dumbbell curl",
+     "sets": 3,
+     "reps": "10-12",
+     "form": true,
+     "cue": "Arms hang straight down for the full stretch, lower slowly"
+    },
+    {
+     "name": "Hanging leg raise",
+     "sets": 3,
+     "reps": "12-15",
+     "form": true,
+     "cue": "Curl the pelvis up, no swinging"
+    },
+    {
+     "name": "Wrist curl",
+     "sets": 3,
+     "reps": "15-20",
+     "form": true,
+     "cue": "Let the bar roll to your fingertips, then curl all the way up"
+    },
+    {
+     "name": "Reverse wrist curl",
+     "sets": 3,
+     "reps": "15-20",
+     "form": true,
+     "cue": "Light and slow, full range"
+    }
+   ]
+  },
+  {
+   "id": "pushB",
+   "name": "Push B",
+   "exercises": [
+    {
+     "name": "Incline barbell press",
+     "sets": 4,
+     "reps": "10-12",
+     "heavy": "6-8",
+     "cue": "Bar to the upper chest, elbows slightly tucked"
+    },
+    {
+     "name": "Dumbbell shoulder press",
+     "sets": 3,
+     "reps": "10-12",
+     "heavy": "6-8",
+     "cue": "Lower to ear level, don't clash the dumbbells at the top"
+    },
+    {
+     "name": "Cable fly",
+     "sets": 3,
+     "reps": "12-15",
+     "form": true,
+     "cue": "Soft elbows, big stretch, squeeze 1 second"
+    },
+    {
+     "name": "Lateral raise",
+     "sets": 3,
+     "reps": "15-20",
+     "form": true,
+     "cue": "Lead with the elbows, stop at shoulder height, no swinging"
+    },
+    {
+     "name": "Overhead triceps extension",
+     "sets": 3,
+     "reps": "10-12",
+     "form": true,
+     "cue": "Elbows in and pointing up, deep stretch at the bottom"
+    },
+    {
+     "name": "Single-arm cable pushdown",
+     "sets": 3,
+     "reps": "12-15",
+     "form": true,
+     "cue": "Light is fine, even 5 kg. Full lockout, slow return",
+     "step": 1
+    }
+   ]
+  },
+  {
+   "id": "pullB",
+   "name": "Pull B",
+   "exercises": [
+    {
+     "name": "Seated cable row",
+     "sets": 4,
+     "reps": "10-12",
+     "heavy": "6-8",
+     "cue": "Tall chest, pull to the belly, let the shoulders reach forward on the stretch"
+    },
+    {
+     "name": "Single-arm dumbbell row",
+     "sets": 3,
+     "reps": "10-12",
+     "heavy": "6-8",
+     "cue": "Pull to the hip, no twisting"
+    },
+    {
+     "name": "Rear delt fly",
+     "sets": 3,
+     "reps": "15-20",
+     "form": true,
+     "cue": "Lead with the elbows, pause at the top"
+    },
+    {
+     "name": "Hammer curl",
+     "sets": 3,
+     "reps": "10-12",
+     "heavy": "6-8",
+     "cue": "Elbows still, neutral grip, no swing"
+    },
+    {
+     "name": "Preacher curl",
+     "sets": 3,
+     "reps": "10-12",
+     "form": true,
+     "cue": "Full stretch at the bottom, don't bounce"
+    },
+    {
+     "name": "Plank",
+     "sets": 3,
+     "reps": "45-60 sec",
+     "cue": "Squeeze glutes, ribs down, straight line"
+    },
+    {
+     "name": "Reverse barbell curl",
+     "sets": 3,
+     "reps": "12-15",
+     "form": true,
+     "cue": "Light, slow, wrists straight"
+    },
+    {
+     "name": "Farmer's carry",
+     "sets": 3,
+     "reps": "40 sec",
+     "cue": "Tall posture, tight grip, short steps"
+    }
+   ]
+  },
+  {
+   "id": "legs",
+   "name": "Legs",
+   "exercises": [
+    {
+     "name": "Squat",
+     "sets": 4,
+     "reps": "8-10",
+     "heavy": "4-6",
+     "cue": "Brace hard, knees track over the toes, reach full depth"
+    },
+    {
+     "name": "Bulgarian split squat",
+     "sets": 3,
+     "reps": "8-10 per leg",
+     "form": true,
+     "cue": "Control the way down, front knee over the foot"
+    },
+    {
+     "name": "Hip thrust",
+     "sets": 3,
+     "reps": "10-12",
+     "heavy": "6-8",
+     "cue": "Chin tucked, ribs down, 1-second squeeze at the top"
+    },
+    {
+     "name": "Seated hamstring curl",
+     "sets": 3,
+     "reps": "10-12",
+     "form": true,
+     "cue": "Slow lowering, don't let the stack slam"
+    },
+    {
+     "name": "Leg extension",
+     "sets": 2,
+     "reps": "12-15",
+     "form": true,
+     "cue": "Pause 1 second at the top"
+    },
+    {
+     "name": "Standing calf raise",
+     "sets": 4,
+     "reps": "12-15",
+     "form": true,
+     "cue": "Full stretch at the bottom, pause at the top, no bouncing"
+    },
+    {
+     "name": "Cable crunch",
+     "sets": 3,
+     "reps": "12-15",
+     "form": true,
+     "cue": "Curl the ribs toward the hips, hips stay still"
+    },
+    {
+     "name": "Decline sit-up",
+     "sets": 3,
+     "reps": "15"
+    }
+   ]
+  }
+ ],
+ "cardio": {
+  "daily": true,
+  "machines": [
+   {
+    "id": "treadmill",
+    "name": "Treadmill",
+    "mode": "up"
+   },
+   {
+    "id": "crosswalk",
+    "name": "Crosswalk",
+    "mode": "up"
+   },
+   {
+    "id": "cycle",
+    "name": "Cycle",
+    "mode": "down"
+   }
+  ],
+  "plan": {
+   "mon": {
+    "machine": "cycle",
+    "min": 10
+   },
+   "tue": {
+    "machine": "treadmill",
+    "min": 10
+   },
+   "wed": {
+    "machine": "crosswalk",
+    "min": 15
+   },
+   "thu": {
+    "machine": "cycle",
+    "min": 10
+   },
+   "fri": {
+    "machine": "treadmill",
+    "min": 10
+   },
+   "sat": {
+    "machine": "cycle",
+    "min": 10
+   },
+   "sun": {
+    "machine": "treadmill",
+    "min": 15
+   }
+  }
+ },
+ "schedule": {
+  "mon": "pushA",
+  "tue": "pullA",
+  "thu": "pushB",
+  "fri": "pullB",
+  "sat": "legs"
+ }
+}

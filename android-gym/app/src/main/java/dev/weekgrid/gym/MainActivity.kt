@@ -1,0 +1,121 @@
+package dev.weekgrid.gym
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.weekgrid.gym.ui.C
+import dev.weekgrid.gym.ui.GymTheme
+import dev.weekgrid.gym.ui.HistoryScreen
+import dev.weekgrid.gym.ui.RestBar
+import dev.weekgrid.gym.ui.SettingsScreen
+import dev.weekgrid.gym.ui.T
+import dev.weekgrid.gym.ui.TimerRingOverlay
+import dev.weekgrid.gym.ui.TodayScreen
+import dev.weekgrid.gym.ui.WorkoutEditor
+import dev.weekgrid.gym.ui.WorkoutScreen
+import java.time.LocalDate
+
+sealed interface Screen {
+    data object Today : Screen
+    data object History : Screen
+    data object Settings : Screen
+    data class Log(val date: LocalDate) : Screen
+    data class Edit(val id: String) : Screen
+}
+
+object App { lateinit var store: Store }
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(SystemBarStyle.dark(C.bg.toArgb()), SystemBarStyle.dark(C.bg.toArgb()))
+        if (!isStoreReady()) App.store = Store(applicationContext)
+        setContent { GymTheme { Root(App.store) } }
+    }
+
+    private fun isStoreReady() = runCatching { App.store; true }.getOrDefault(false)
+}
+
+@Composable
+fun Root(store: Store) {
+    val stack = remember { mutableStateListOf<Screen>(Screen.Today) }
+    val top = stack.last()
+    val tabs = listOf(Screen.Today to "Today", Screen.History to "History", Screen.Settings to "Settings")
+    fun go(s: Screen) { stack.add(s) }
+    fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    BackHandler(enabled = stack.size > 1) { back() }
+
+    Box(Modifier.fillMaxSize().background(C.bg).statusBarsPadding().navigationBarsPadding()) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) {
+                AnimatedContent(
+                    targetState = top,
+                    transitionSpec = {
+                        val deeper = targetState is Screen.Log || targetState is Screen.Edit
+                        val shallower = initialState is Screen.Log || initialState is Screen.Edit
+                        when {
+                            deeper -> (slideInHorizontally(tween(320)) { it / 3 } + fadeIn(tween(320))) togetherWith fadeOut(tween(200))
+                            shallower -> fadeIn(tween(250)) togetherWith (slideOutHorizontally(tween(280)) { it / 3 } + fadeOut(tween(220)))
+                            else -> fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+                        }
+                    },
+                    label = "screens",
+                ) { s ->
+                    when (s) {
+                        Screen.Today -> TodayScreen(store) { go(Screen.Log(it)) }
+                        Screen.History -> HistoryScreen(store) { go(Screen.Log(it)) }
+                        Screen.Settings -> SettingsScreen(store) { go(Screen.Edit(it)) }
+                        is Screen.Log -> WorkoutScreen(store, s.date, ::back)
+                        is Screen.Edit -> WorkoutEditor(store, s.id, ::back)
+                    }
+                }
+            }
+            if (top !is Screen.Log && top !is Screen.Edit) {
+                RestBar(store, Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 10.dp).clip(RoundedCornerShape(16.dp)).background(C.surface).border(1.dp, C.line, RoundedCornerShape(16.dp)).padding(4.dp)) {
+                    tabs.forEach { (s, name) ->
+                        val sel = top == s
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (sel) C.raise2 else C.surface)
+                                .clickable { stack.clear(); stack.add(s) }.padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { T(name, 14.sp, if (sel) C.text else C.muted, if (sel) FontWeight.Bold else FontWeight.Medium) }
+                    }
+                }
+            }
+        }
+        TimerRingOverlay(store, activeDate = (top as? Screen.Log)?.date ?: LocalDate.now())
+    }
+}

@@ -1,0 +1,161 @@
+package dev.weekgrid.gym
+
+import java.time.LocalDate
+import kotlin.math.roundToInt
+
+// Pure gym logic: state in, results out. Mirrors the WeekGrid website's gym.js.
+
+const val KG_STEP = 2.5
+const val KG_MAX = 50.0
+const val HEAVY_REST = 120
+const val WARMUP_SECS = 300
+val REST_CHOICES = listOf(60, 90, 120)
+val DAYS = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+val DAY_NAMES = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+fun exKey(name: String) = name.trim().lowercase().replace(Regex("\\s+"), " ")
+fun dayKey(d: LocalDate) = DAYS[d.dayOfWeek.value - 1]
+fun iso(d: LocalDate) = d.toString()
+
+data class Reps(val target: Int?, val unit: String) // unit: reps | s
+
+fun parseReps(s: String?): Reps {
+    val nums = Regex("\\d+(\\.\\d+)?").findAll(s ?: "").map { it.value.toDouble() }.toList()
+    val timed = Regex("sec|\\bs\\b", RegexOption.IGNORE_CASE).containsMatchIn(s ?: "")
+    return Reps(nums.lastOrNull()?.roundToInt(), if (timed) "s" else "reps")
+}
+
+fun SetLog.filled() = reps.isNotBlank()
+fun planned(ex: Exercise) = ex.sets.coerceAtLeast(1)
+fun kgNum(s: String) = s.toDoubleOrNull() ?: 0.0
+fun fmtKg(v: Double): String = if (v == v.toLong().toDouble()) v.toLong().toString() else v.toString().trimEnd('0').trimEnd('.')
+fun fmtKg(s: String): String = if (s.isBlank()) "–" else "${fmtKg(kgNum(s))} kg"
+fun mmss(s: Long): String = "%d:%02d".format(s / 60, s % 60)
+fun hms(s: Long): String = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s % 3600) / 60, s % 60) else mmss(s.coerceAtLeast(0))
+
+// ---- Heavy vs form ----
+fun hasModes(ex: Exercise) = !ex.heavy.isNullOrBlank()
+fun repsFor(ex: Exercise, mode: String) = if (mode == "heavy" && hasModes(ex)) ex.heavy!! else ex.reps
+fun stepFor(ex: Exercise) = ex.step ?: if (ex.form) 1.0 else KG_STEP
+private fun modeOn(st: AppState, d: String, key: String) = st.logs[d]?.mode?.get(key) ?: "form"
+
+/** The mode for this exercise on this day: what was picked, else what was used last time, else heavy. */
+fun modeOf(st: AppState, date: String, ex: Exercise): String {
+    if (!hasModes(ex)) return if (ex.form) "form" else "normal"
+    val key = exKey(ex.name)
+    st.logs[date]?.mode?.get(key)?.let { return it }
+    val prev = st.logs.keys.filter { it < date && st.logs[it]?.mode?.containsKey(key) == true }.maxOrNull()
+    return prev?.let { st.logs[it]!!.mode[key] } ?: "heavy"
+}
+
+data class Last(val date: String, val sets: List<SetLog>)
+
+fun lastSession(st: AppState, key: String, before: String, mode: String? = null): Last? {
+    val d = st.logs.keys.filter { day ->
+        day < before && (st.logs[day]?.gym?.get(key) ?: emptyList()).any { it.filled() } &&
+            (mode == null || modeOn(st, day, key) == mode)
+    }.maxOrNull() ?: return null
+    return Last(d, st.logs[d]!!.gym[key]!!.filter { it.filled() })
+}
+
+fun suggestion(ex: Exercise, last: Last?, mode: String): String? {
+    if (last == null) return null
+    val (target, unit) = parseReps(repsFor(ex, mode))
+    val top = last.sets.maxOfOrNull { kgNum(it.kg) } ?: 0.0
+    val hit = target != null && last.sets.size >= ex.sets && last.sets.all { (it.reps.toIntOrNull() ?: 0) >= target }
+    val next = fmtKg(((top + stepFor(ex)) * 100).roundToInt() / 100.0)
+    val topS = fmtKg(top)
+    if (unit == "s") return if (hit) "Hold ${target!! + 5} s this time" else "Aim for $target s on every set"
+    if (top == 0.0) return if (hit) "You hit every set. Add weight or reps" else "Aim for $target reps on every set"
+    return when (mode) {
+        "form" -> if (hit) "Try $next kg, same slow form" else "Stay at $topS kg. Full range and a slow lowering beat more weight"
+        "heavy" -> if (hit) "Try $next kg" else "Stay at $topS kg until you get $target on every set"
+        else -> if (hit) "Try $next kg" else "Stay at $topS kg until you hit $target on every set"
+    }
+}
+
+/** The weight a "Try X kg" tip suggests, if any. */
+fun suggestedKg(tip: String?): Double? = tip?.let { Regex("^Try ([\\d.]+) kg").find(it)?.groupValues?.get(1)?.toDoubleOrNull() }
+
+// ---- Day context ----
+fun workoutFor(st: AppState, date: LocalDate): Workout? {
+    val id = st.logs[iso(date)]?.workoutId ?: st.schedule[dayKey(date)]
+    return st.workouts.find { it.id == id }
+}
+
+fun exercisesFor(st: AppState, date: LocalDate): List<Exercise> =
+    (workoutFor(st, date)?.exercises ?: emptyList()) + (st.logs[iso(date)]?.extra ?: emptyList())
+
+fun setsFor(st: AppState, date: String, key: String, n: Int): List<SetLog> {
+    val arr = st.logs[date]?.gym?.get(key) ?: emptyList()
+    return List(maxOf(n, arr.size)) { arr.getOrElse(it) { SetLog() } }
+}
+
+data class Progress(val done: Int, val total: Int)
+
+fun progress(st: AppState, date: LocalDate): Progress {
+    var done = 0; var total = 0
+    for (ex in exercisesFor(st, date)) {
+        val n = planned(ex)
+        total += n
+        done += minOf(n, setsFor(st, iso(date), exKey(ex.name), n).count { it.filled() })
+    }
+    return Progress(done, total)
+}
+
+data class ActiveEx(val name: String, val sub: String, val next: Boolean, val key: String?)
+
+/** Which exercise the rest dial should show: same exercise if sets remain, else the next unfinished one. */
+fun activeExercise(st: AppState, date: String, exs: List<Exercise>, justKey: String? = null, fallbackKey: String? = null): ActiveEx {
+    if (exs.isEmpty()) return ActiveEx("Rest", "", false, null)
+    data class OpenSet(val ex: Exercise, val key: String, val j: Int, val total: Int)
+    fun openSetOf(ex: Exercise): OpenSet? {
+        val k = exKey(ex.name)
+        val sets = setsFor(st, date, k, planned(ex))
+        val j = sets.indexOfFirst { !it.filled() }
+        return if (j == -1) null else OpenSet(ex, k, j, sets.size)
+    }
+    val focus = justKey ?: fallbackKey
+    val idx = if (focus != null) exs.indexOfFirst { exKey(it.name) == focus } else -1
+    if (idx >= 0) {
+        openSetOf(exs[idx])?.let { return ActiveEx(it.ex.name, "Set ${it.j + 1} of ${it.total}", false, it.key) }
+        for (ex in exs.drop(idx + 1) + exs.take(idx)) {
+            openSetOf(ex)?.let { return ActiveEx(it.ex.name, "Up next · Set ${it.j + 1} of ${it.total}", true, it.key) }
+        }
+        return ActiveEx(exs[idx].name, "All sets logged", false, focus)
+    }
+    for (ex in exs) {
+        openSetOf(ex)?.let { return ActiveEx(it.ex.name, "Set ${it.j + 1} of ${it.total}", false, it.key) }
+    }
+    return ActiveEx(exs.first().name, "All sets logged", false, exKey(exs.first().name))
+}
+
+// ---- Quick pick ----
+val KG_PRESETS: List<Double> = (1..(KG_MAX / KG_STEP).toInt()).map { it * KG_STEP }
+
+/** Rep buttons: 1-10, 1-15 when the target is past 10, 1-20 past 15. */
+fun repButtons(target: Int?): List<Int> = (1..when {
+    target == null || target <= 10 -> 10
+    target <= 15 -> 15
+    else -> 20
+}).toList()
+
+/** Second buttons for timed holds, in 5 s steps, a bit past the target. */
+fun secButtons(target: Int?): List<Int> = (10..maxOf(60, (target ?: 30) + 20) step 5).toList()
+
+fun kgList(st: AppState): List<Double> = (KG_PRESETS + st.settings.kgCustom.filter { it > 0 }).distinct().sorted()
+
+fun cleanKg(v: String): Double? {
+    val n = v.replace(',', '.').toDoubleOrNull() ?: return null
+    if (n <= 0 || n > 500) return null
+    return (n * 100).roundToInt() / 100.0
+}
+
+// ---- Cardio ----
+fun cardioStatus(secs: Int, goal: Int) = when {
+    secs >= goal - 1 -> "done"
+    secs >= goal / 2 -> "partial"
+    else -> "missed"
+}
+
+fun restFor(st: AppState, mode: String) = if (mode == "heavy") maxOf(st.settings.rest, HEAVY_REST) else st.settings.rest

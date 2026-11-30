@@ -5,7 +5,7 @@
   import { logFor } from '../lib/model.js';
   import { cardioPlan, machineOf, mmss } from '../lib/gym.js';
   import { store } from '../lib/store.svelte.js';
-  import { cardio, cardioElapsed, cardioSession, toggleCardio, saveCardio, resetCardio, closeGym } from '../lib/gymui.svelte.js';
+  import { cardio, cardioElapsed, cardioSession, toggleCardio, saveCardio, resetCardio, closeGym, dial, openDial } from '../lib/gymui.svelte.js';
   import { cardioColor } from '../lib/theme.svelte.js';
 
   const st = $derived(store.data);
@@ -81,6 +81,9 @@
       <div class="c-time" class:past={elapsed >= s.goal} id="c-time">{m?.mode === 'down' ? mmss(Math.ceil(Math.max(0, s.goal - elapsed))) : mmss(Math.floor(elapsed))}</div>
       <div class="muted small">{m?.mode === 'down' ? `Counting down from ${mmss(s.goal)}` : `Stopwatch, goal ${mmss(s.goal)}`}</div>
       <div class="rest-track"><div id="c-fill" style:width="{Math.min(100, (elapsed / s.goal) * 100)}%"></div></div>
+      {#if started && !dial.open}
+        <button class="chip-btn c-dial-btn" onclick={() => openDial('cardio')}>Open circular dial ↗</button>
+      {/if}
     </div>
 
     <div class="c-actions">

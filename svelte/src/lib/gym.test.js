@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { normalize } from './model.js';
+import { dayStats } from './stats.js';
 import * as g from './gym.js';
 
 const make = () => normalize({
@@ -144,7 +145,7 @@ describe('heavy vs form rep ranges', () => {
 });
 
 
-import { KG_PRESETS, repButtons, kgList, addCustomKg } from './gym.js';
+import { KG_PRESETS, repButtons, secButtons, kgList, addCustomKg, activeExercise } from './gym.js';
 describe('quick-pick presets', () => {
   it('weights run 2.5 to 50 in 2.5 kg steps', () => {
     expect(KG_PRESETS[0]).toBe(2.5);
@@ -158,6 +159,27 @@ describe('quick-pick presets', () => {
     expect(repButtons(12, 'reps')).toHaveLength(15);
     expect(repButtons(null, 'reps')).toHaveLength(10);
     expect(repButtons(30, 's')).toEqual([]);
+    expect(secButtons(45)[0]).toBe(10);
+    expect(secButtons(45)).toContain(45);
+    expect(secButtons(45).at(-1)).toBe(65);
+  });
+  it('picks the current exercise during rest and moves to the next when finished', () => {
+    const s = make();
+    const ctx = g.sheetCtx(s, D, 'gb', T);
+    g.gymWrite(s, D, 'bench press', 0, 'reps', '8');
+    expect(activeExercise(s, D, ctx, 'bench press')).toEqual({
+      name: 'Bench Press', sub: 'Set 2 of 3', next: false, key: 'bench press'
+    });
+    g.gymWrite(s, D, 'bench press', 1, 'reps', '8');
+    g.gymWrite(s, D, 'bench press', 2, 'reps', '8');
+    expect(activeExercise(s, D, ctx, 'bench press')).toEqual({
+      name: 'Plank', sub: 'Up next · Set 1 of 2', next: true, key: 'plank'
+    });
+    g.gymWrite(s, D, 'plank', 0, 'reps', '45');
+    g.gymWrite(s, D, 'plank', 1, 'reps', '45');
+    expect(activeExercise(s, D, ctx, 'plank')).toEqual({
+      name: 'Plank', sub: 'All sets logged', next: false, key: 'plank'
+    });
   });
   it('custom weights are kept, sorted into the list, and not duplicated', () => {
     const s = { settings: {} };
@@ -171,5 +193,34 @@ describe('quick-pick presets', () => {
     expect(l[0]).toBe(1.25);
     expect(l.at(-1)).toBe(62.5);
     expect(l).toHaveLength(22);
+  });
+});
+
+describe('switchable gym days', () => {
+  it('switches a gym day without altering the schedule and loads workouts onto rest days', () => {
+    const s = make();
+    s.workouts.push({ id: 'legs', name: 'Legs', exercises: [{ name: 'Squat', sets: 4, reps: '8' }] });
+    const restDay = '2026-11-19'; // Thursday: no gym block
+    // Gym day: defaults to Push
+    expect(g.sheetCtx(s, D, 'gb', D)).toMatchObject({ name: 'Push', workoutId: 'push', scheduledId: 'push', switched: false });
+    // Switch Wednesday to Legs
+    g.setDayWorkout(s, D, 'legs', 'push');
+    expect(s.logs[D].workout).toBe('legs');
+    expect(g.sheetCtx(s, D, 'gb', D)).toMatchObject({ name: 'Legs', workoutId: 'legs', scheduledId: 'push', switched: true });
+    expect(g.sheetCtx(s, D, 'gb', D).exercises.map((e) => e.name)).toEqual(['Squat']);
+    // Next Wednesday is untouched
+    expect(g.sheetCtx(s, '2026-11-25', 'gb', '2026-11-25')).toMatchObject({ name: 'Push', switched: false });
+    // Switching back to planned clears the override
+    g.setDayWorkout(s, D, 'push', 'push');
+    expect(s.logs[D].workout).toBeUndefined();
+
+    // Rest day: load Push onto 'free' without affecting the day's score
+    const beforePct = dayStats(s, restDay, { today: restDay, now: 1200 }).pct;
+    g.setDayWorkout(s, restDay, 'push');
+    expect(g.dayWorkout(s, restDay, null)?.id).toBe('push');
+    expect(g.sheetCtx(s, restDay, 'free', restDay)).toMatchObject({ name: 'Push', workoutId: 'push', scheduledId: null, switched: true });
+    expect(dayStats(s, restDay, { today: restDay, now: 1200 }).pct).toBe(beforePct);
+    g.setDayWorkout(s, restDay, null);
+    expect(g.dayWorkout(s, restDay, null)).toBeNull();
   });
 });

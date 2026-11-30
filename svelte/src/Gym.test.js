@@ -181,4 +181,135 @@ describe('gym and cardio', () => {
     unmount(app);
     vi.useRealTimers();
   });
+
+  it('runs warmup on Start session, timed sets, rest rollover, session clock, and cardio in the circular dial', async () => {
+    vi.useFakeTimers({ now: new Date(2026, 10, 17, 18, 30) }); // Tuesday 17 Nov (Pull: includes Plank 45 sec)
+    localStorage.clear();
+    document.body.innerHTML = '<div id="app"></div>';
+    const { boot, ui, store, replace } = await import('./lib/store.svelte.js');
+    const { SAMPLE } = await import('./lib/sample.js');
+    const App = (await import('./App.svelte')).default;
+    replace(structuredClone(SAMPLE));
+    ui.view = 'today';
+    ui.date = '2026-11-17';
+    boot();
+    const app = mount(App, { target: document.getElementById('app') });
+    flushSync();
+    await settle(4300);
+
+    const gymBlock = qa('.block-main').find((el) => el.textContent.includes('Gym: Pull'));
+    gymBlock.click(); flushSync();
+    const day = '2026-11-17';
+
+    // 1. Explicit "Start session" opens 5:00 Warmup circular dial without logging warmup to state
+    btn('Start session', q('.pace.idle')).click(); flushSync();
+    expect(q('.dial[data-kind="warm"]')).not.toBeNull();
+    expect(q('.dial-name').textContent).toBe('Warmup');
+    expect(q('.dial-time').textContent).toBe('5:00');
+    expect(store.data.logs[day].warmup).toBeUndefined();
+
+    // Hide dial → pill brings it back; skip warmup → tap session pace card for session dial
+    q('.dial-close').click(); flushSync();
+    expect(q('.dial')).toBeNull();
+    expect(q('.rest-pill-open').textContent).toContain('Warmup');
+    q('.rest-pill-open').click(); flushSync();
+    expect(q('.dial[data-kind="warm"]')).not.toBeNull();
+    btn('Skip warmup', q('.dial')).click(); flushSync();
+    expect(q('.dial')).toBeNull();
+
+    await settle(15000);
+    q('.pace-dial-hit').click(); flushSync();
+    expect(q('.dial[data-kind="session"]')).not.toBeNull();
+    expect(q('.dial-name').textContent).toBe('Pull');
+    expect(q('.dial-time').textContent).toBe('0:15');
+    btn('Back to sets', q('.dial')).click(); flushSync();
+    expect(q('.dial')).toBeNull();
+
+    // 2. Timed set (Plank 45 sec) runs in circular dial, auto-logs, and rolls into Rest dial
+    const plankHead = qa('.ex-head').find((el) => el.textContent.includes('Plank'));
+    plankHead.click(); flushSync();
+    const plank = () => q('.ex[data-ex="plank"]');
+    btn('Start 45s timer', plank()).click(); flushSync();
+    expect(q('.dial[data-kind="hold"]')).not.toBeNull();
+    expect(q('.dial-name').textContent).toBe('Plank');
+    expect(q('.dial-time').textContent).toBe('0:45');
+    await settle(45250);
+    expect(store.data.logs[day].gym.plank[0].reps).toBe('45');
+    // Set 1 of 3 logged → Rest dial shows Plank (Set 2 of 3)
+    expect(q('.dial[data-kind="rest"]')).not.toBeNull();
+    expect(q('.dial-name').textContent).toBe('Plank');
+    expect(q('.dial-sub').textContent).toContain('Set 2 of 3');
+
+    // Finish remaining 2 sets of Plank → Rest dial rolls over to next unfinished exercise (Lat pulldown)
+    btn('Skip rest', q('.dial')).click(); flushSync();
+    btn('45s', plank()).click(); flushSync();
+    btn('Skip rest', q('.dial')).click(); flushSync();
+    btn('45s', plank()).click(); flushSync();
+    expect(q('.dial[data-kind="rest"]')).not.toBeNull();
+    expect(q('.dial-name').textContent).toBe('Lat pulldown');
+    expect(q('.dial-sub').textContent).toContain('Up next · Set 1 of 4');
+    btn('Skip rest', q('.dial')).click(); flushSync();
+
+    // 3. Cardio opens circular dial with machine name in the center
+    btn('Cardio', q('.sheet-card')).click(); flushSync();
+    btn('Treadmill', q('.machs')).click(); flushSync();
+    btn('Start', q('.c-actions')).click(); flushSync();
+    expect(q('.dial[data-kind="cardio"]')).not.toBeNull();
+    expect(q('.dial-name').textContent).toBe('Treadmill');
+    await settle(3000);
+    expect(q('.dial-time').textContent).toBe('0:03');
+    btn('Finish', q('.dial')).click(); flushSync();
+    expect(store.data.logs[day].cardio.name).toBe('Treadmill');
+
+    unmount(app);
+    vi.useRealTimers();
+  });
+
+  it('switches a gym day workout and loads a full workout onto a rest day without changing next week', async () => {
+    vi.useFakeTimers({ now: new Date(2026, 10, 16, 18, 30) }); // Monday 16 Nov (Push)
+    localStorage.clear();
+    document.body.innerHTML = '<div id="app"></div>';
+    const { boot, ui, store, replace } = await import('./lib/store.svelte.js');
+    const { SAMPLE } = await import('./lib/sample.js');
+    const App = (await import('./App.svelte')).default;
+    replace(structuredClone(SAMPLE));
+    ui.view = 'today';
+    ui.date = '2026-11-16';
+    boot();
+    const app = mount(App, { target: document.getElementById('app') });
+    flushSync();
+    await settle(4300);
+
+    // Open Monday's Push workout and switch to Legs
+    q('.block-main').click(); flushSync();
+    expect(q('.sheet-title').textContent).toBe('Push');
+    btn('Switch', q('.sheet-top')).click(); flushSync();
+    expect(q('.wo-switch')).not.toBeNull();
+    btn('Legs', q('.wo-switch')).click(); flushSync();
+    expect(q('.sheet-title').textContent).toBe('Legs');
+    expect(q('.ex[data-ex="squat"]')).not.toBeNull();
+    expect(store.data.logs['2026-11-16'].workout).toBe('legs');
+
+    // Close sheet: Monday block reflects Legs, next Monday still shows Push
+    q('.sheet-top button[aria-label="Close"]').click(); flushSync();
+    await settle(350);
+    expect(q('.open-wo').textContent).toContain('Legs · 4 exercises');
+    ui.date = '2026-11-23'; flushSync();
+    expect(q('.block-main').getAttribute('aria-label')).toBe('Open Push workout');
+
+    // Step to Wednesday (rest day) and load Pull onto it
+    ui.date = '2026-11-18'; flushSync();
+    const extraCard = qa('.extra-card').find((el) => el.textContent.includes('Extra workout'));
+    extraCard.click(); flushSync();
+    expect(q('.wo-switch')).not.toBeNull();
+    btn('Pull', q('.wo-switch')).click(); flushSync();
+    expect(q('.sheet-title').textContent).toBe('Pull');
+    expect(qa('.ex-name').map((x) => x.textContent)).toContain('Lat pulldown');
+    q('.sheet-top button[aria-label="Close"]').click(); flushSync();
+    await settle(350);
+    expect(qa('.extra-card').at(-1).textContent).toContain('Pull');
+
+    unmount(app);
+    vi.useRealTimers();
+  });
 });
