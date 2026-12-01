@@ -24,6 +24,18 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Configure release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PROPERTIES: ${{ secrets.ANDROID_KEYSTORE_PROPERTIES }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PROPERTIES" ]; then
+            echo "Missing ANDROID_KEYSTORE_BASE64 or ANDROID_KEYSTORE_PROPERTIES secret"
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android-gym/release.keystore
+          printf '%s\n' "$ANDROID_KEYSTORE_PROPERTIES" > android-gym/keystore.properties
+
       - name: Run unit tests and build release APK
         working-directory: android-gym
         run: |
@@ -31,25 +43,34 @@ jobs:
           ./gradlew testDebugUnitTest --tests dev.weekgrid.gym.LogicTest assembleRelease
 
       - name: Prepare APK
-        run: cp android-gym/app/build/outputs/apk/release/app-release.apk WeekGridGym.apk
+        run: |
+          VERSION=$(grep -oE 'versionName\s*=\s*"[^"]+"' android-gym/app/build.gradle.kts | head -n1 | cut -d'"' -f2)
+          APK_VERSIONED="WeekGridGym-${VERSION}.apk"
+          cp android-gym/app/build/outputs/apk/release/app-release.apk "$APK_VERSIONED"
+          cp android-gym/app/build/outputs/apk/release/app-release.apk WeekGridGym.apk
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "APK_VERSIONED=${APK_VERSIONED}" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
           name: WeekGridGym-apk
-          path: WeekGridGym.apk
+          path: |
+            ${{ env.APK_VERSIONED }}
+            WeekGridGym.apk
 
       - name: Publish APK to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           SHORT_SHA="${GITHUB_SHA::7}"
+          NOTES="Latest Android build v${VERSION} from commit ${SHORT_SHA}."
           if gh release view android-latest >/dev/null 2>&1; then
-            gh release upload android-latest WeekGridGym.apk --clobber
-            gh release edit android-latest --target main --notes "Latest Android build from commit ${SHORT_SHA}."
+            gh release upload android-latest "$APK_VERSIONED" WeekGridGym.apk --clobber
+            gh release edit android-latest --target main --notes "$NOTES"
           else
-            gh release create android-latest WeekGridGym.apk \
+            gh release create android-latest "$APK_VERSIONED" WeekGridGym.apk \
               --target main \
               --title "WeekGrid Gym (Android APK)" \
-              --notes "Latest Android build from commit ${SHORT_SHA}." \
+              --notes "$NOTES" \
               --latest
           fi
