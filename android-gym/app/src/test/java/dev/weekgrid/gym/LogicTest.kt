@@ -1,9 +1,13 @@
 package dev.weekgrid.gym
 
+import dev.weekgrid.gym.ui.TIMER_BEEP_SAMPLE_RATE
+import dev.weekgrid.gym.ui.generateMicrowaveBeepPcm
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import kotlin.math.abs
 
 class LogicTest {
     private val bench = Exercise("Flat barbell bench", 4, "8-10", heavy = "4-6")
@@ -75,5 +79,38 @@ class LogicTest {
 
         val stDoneBench = AppState(logs = mapOf(d to DayLog(gym = mapOf("flat barbell bench" to List(4) { SetLog("40", "6") }))))
         assertEquals(ActiveEx("Lateral raise", "Up next · Set 1 of 3", true, "lateral raise"), activeExercise(stDoneBench, d, exs, "flat barbell bench"))
+    }
+
+    @Test fun sessionRestPresetPersistsForSessionAndResetsNextDay() {
+        val day1 = "2026-11-23"
+        val day2 = "2026-11-24"
+        assertEquals(90, restFor(AppState(), day1))
+
+        val stDay1 = AppState(logs = mapOf(day1 to DayLog(rest = 60)))
+        assertEquals(60, restFor(stDay1, day1))
+        assertEquals(90, restFor(stDay1, day2))
+
+        val stCustomDefault = AppState(settings = Settings(rest = 120), logs = mapOf(day1 to DayLog(rest = 60)))
+        assertEquals(60, restFor(stCustomDefault, day1))
+        assertEquals(120, restFor(stCustomDefault, day2))
+    }
+
+    @Test fun microwaveBeepPcmHasThreeBeepsAndSilentGaps() {
+        val pcm = generateMicrowaveBeepPcm()
+        assertEquals(TIMER_BEEP_SAMPLE_RATE * 800 / 1000, pcm.size)
+
+        val peak = pcm.maxOf { abs(it.toInt()) }
+        assertTrue(peak in 10000..25000)
+
+        fun windowMax(center: Int) = (center - 50..center + 50).maxOf { abs(pcm[it].toInt()) }
+        val beepSamples = TIMER_BEEP_SAMPLE_RATE * 180 / 1000
+        val gapSamples = TIMER_BEEP_SAMPLE_RATE * 130 / 1000
+        val step = beepSamples + gapSamples
+
+        assertTrue(windowMax(beepSamples / 2) > 10000)
+        assertTrue(windowMax(step + beepSamples / 2) > 10000)
+        assertTrue(windowMax(2 * step + beepSamples / 2) > 10000)
+        assertEquals(0, windowMax(beepSamples + gapSamples / 2))
+        assertEquals(0, windowMax(step + beepSamples + gapSamples / 2))
     }
 }

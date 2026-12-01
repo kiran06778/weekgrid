@@ -54,6 +54,7 @@ import dev.weekgrid.gym.hms
 import dev.weekgrid.gym.iso
 import dev.weekgrid.gym.mmss
 import dev.weekgrid.gym.progress
+import dev.weekgrid.gym.restFor
 import dev.weekgrid.gym.workoutFor
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -96,17 +97,20 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
             now = System.currentTimeMillis()
             if (store.warmEnd > 0 && now >= store.warmEnd) {
                 buzz(ctx, pattern = longArrayOf(0, 220, 120, 220))
+                if (store.state.settings.sound) playTimerBeep(ctx)
                 store.stopWarmup()
                 warmGoFlash = true
             }
             val h = store.holdRun
             if (h != null && h.running && now >= h.end) {
                 buzz(ctx, pattern = longArrayOf(0, 260, 100, 260))
+                if (store.state.settings.sound) playTimerBeep(ctx)
                 val nxt = store.finishHold(h.total, now = now)
                 if (nxt?.next == true && nxt.key != null) onHoldTransition?.invoke(nxt.key)
             }
             if (store.restEnd > 0 && now >= store.restEnd) {
                 buzz(ctx, pattern = longArrayOf(0, 250, 120, 250))
+                if (store.state.settings.sound) playTimerBeep(ctx)
                 store.stopRest()
                 restGoFlash = true
             }
@@ -115,6 +119,7 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                 val el = (cRun.acc + (now - cRun.startedAt)) / 1000
                 if (el >= cRun.goal && !cRun.rang) {
                     buzz(ctx, pattern = longArrayOf(0, 300, 150, 300, 150, 500))
+                    if (store.state.settings.sound) playTimerBeep(ctx)
                     val m = store.state.machines.find { it.id == cRun.machine }
                     if (m?.mode == "down") {
                         store.saveCardio(cRun.date, m, cRun.goal, cRun.goal)
@@ -356,12 +361,14 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                         Btn("Cancel", { store.cancelHold() }, Modifier.fillMaxWidth(), danger = true, small = true)
                     }
                     "rest" -> {
+                        val restDate = store.restDate.ifBlank { iso(activeDate) }
+                        val chosenRest = restFor(st, restDate)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             REST_CHOICES.forEach { sec ->
-                                Chip(mmss(sec.toLong()), st.settings.rest == sec, { store.setRestDefault(sec) })
+                                Chip(mmss(sec.toLong()), chosenRest == sec, { store.setSessionRest(restDate, sec) })
                             }
                             Chip("+15s", false, { store.addRest(15) })
                         }

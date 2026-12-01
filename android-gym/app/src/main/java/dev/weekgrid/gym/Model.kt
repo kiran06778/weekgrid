@@ -38,6 +38,7 @@ data class DayLog(
     val start: Long? = null,
     val end: Long? = null,
     val done: Boolean = false,
+    val rest: Int? = null,
 )
 
 @Serializable
@@ -45,6 +46,7 @@ data class Settings(
     val rest: Int = 90,
     val pack: List<String> = listOf("Water bottle", "Towel", "Phone", "Earphones", "Keys", "Wallet or ID card", "Locker emptied"),
     val kgCustom: List<Double> = emptyList(),
+    val sound: Boolean = true,
 )
 
 @Serializable

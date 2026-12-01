@@ -32,6 +32,7 @@ private data class Saved(
     val restLabel: String = "",
     val restSub: String = "",
     val holdRun: HoldRun? = null,
+    val restDate: String = "",
 )
 
 /** All app state lives here. Every change is saved to a file on the phone shortly after. */
@@ -46,6 +47,8 @@ class Store(private val ctx: Context) {
     var restLabel by mutableStateOf("")
         private set
     var restSub by mutableStateOf("")
+        private set
+    var restDate by mutableStateOf("")
         private set
 
     // Warmup timer (5 min on explicit Start session, never logged to DayLog)
@@ -77,6 +80,7 @@ class Store(private val ctx: Context) {
             restLen = saved.restLen
             restLabel = saved.restLabel
             restSub = saved.restSub
+            restDate = saved.restDate
             holdRun = saved.holdRun
             val active = activeDialKind()
             if (active.isNotEmpty() && (holdRun != null || restEnd > System.currentTimeMillis() || cardioRun?.running == true)) {
@@ -96,7 +100,7 @@ class Store(private val ctx: Context) {
 
     private fun persist() {
         pending?.cancel()
-        val snap = Saved(state, cardioRun, restEnd, restLen, restLabel, restSub, holdRun)
+        val snap = Saved(state, cardioRun, restEnd, restLen, restLabel, restSub, holdRun, restDate)
         pending = scope.launch {
             delay(250)
             val tmp = File(file.path + ".tmp")
@@ -262,24 +266,26 @@ class Store(private val ctx: Context) {
         writeSet(h.date, h.key, h.j, kg = h.kg.ifBlank { null }, reps = doneSecs.toString(), now = now)
         val exs = exercisesFor(state, LocalDate.parse(h.date))
         val nxt = activeExercise(state, h.date, exs, h.key)
-        startRest(h.restSecs, nxt.name, nxt.sub, now = now)
+        startRest(restFor(state, h.date), nxt.name, nxt.sub, date = h.date, now = now)
         return nxt
     }
 
     // ---- Rest timer ----
-    fun startRest(secs: Int, label: String = restLabel, sub: String = restSub, now: Long = System.currentTimeMillis()) {
+    fun startRest(secs: Int, label: String = restLabel, sub: String = restSub, date: String = restDate, now: Long = System.currentTimeMillis()) {
         if (warmEnd > 0) warmEnd = 0L
         restLen = secs
         restEnd = now + secs * 1000L
         if (label.isNotBlank()) { restLabel = label; restSub = sub }
+        if (date.isNotBlank()) restDate = date
         dialKind = "rest"
         dialOpen = true
         persist()
     }
 
-    fun setRestDefault(secs: Int) {
-        update { it.copy(settings = it.settings.copy(rest = secs)) }
-        if (restEnd > System.currentTimeMillis()) startRest(secs)
+    fun setSessionRest(date: String, secs: Int) {
+        val targetDate = date.ifBlank { restDate }
+        if (targetDate.isNotBlank()) update { st -> st.withLog(targetDate) { it.copy(rest = secs) } }
+        if (restEnd > System.currentTimeMillis()) startRest(secs, date = targetDate)
     }
 
     fun addRest(secs: Int) {
@@ -291,7 +297,8 @@ class Store(private val ctx: Context) {
             dialOpen = true
             persist()
         } else {
-            startRest(state.settings.rest + secs)
+            val base = if (restDate.isNotBlank()) restFor(state, restDate) else state.settings.rest
+            startRest(base + secs)
         }
     }
 

@@ -80,7 +80,18 @@ fun SettingsScreen(store: Store, edit: (String) -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 REST_CHOICES.forEach { r -> Chip(mmss(r.toLong()), st.settings.rest == r, { store.update { it.copy(settings = it.settings.copy(rest = r)) } }, color = C.sky) }
             }
-            T("Heavy sets always get at least 2:00.", 12.sp, C.muted, modifier = Modifier.padding(top = 8.dp))
+            T("Starting rest for each session. Picking a preset on the timer keeps it for that session.", 12.sp, C.muted, modifier = Modifier.padding(top = 8.dp))
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                T("Timer sound", 14.sp, modifier = Modifier.weight(1f))
+                Btn("Test", { playTimerBeep(ctx) }, small = true)
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = st.settings.sound,
+                    onCheckedChange = { on -> store.update { it.copy(settings = it.settings.copy(sound = on)) } },
+                    colors = SwitchDefaults.colors(checkedTrackColor = C.sky, checkedThumbColor = C.bg),
+                )
+            }
         }
 
         Panel {

@@ -219,7 +219,7 @@ fun ExerciseCard(
         setPick(null)
         buzz(ctx, 18)
         val nxt = activeExercise(store.state, date, exs, v.key)
-        store.startRest(restFor(store.state, v.mode), nxt.name, nxt.sub)
+        store.startRest(restFor(store.state, date), nxt.name, nxt.sub, date = date)
         if (nxt.next && nxt.key != null) onNextKey(nxt.key)
     }
     fun startSetTimer(j: Int) {
@@ -230,7 +230,7 @@ fun ExerciseCard(
         store.startHold(
             date = date, key = v.key, j = j, name = ex.name,
             sub = "Set ${j + 1} of ${v.sets.size} · ${secs}s target",
-            secs = secs, kg = kgNow, restSecs = restFor(store.state, v.mode),
+            secs = secs, kg = kgNow, restSecs = restFor(store.state, date),
         )
     }
 
@@ -253,7 +253,7 @@ fun ExerciseCard(
             Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) {
                 if (hasModes(ex)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ModeBtn("Heavy · ${ex.heavy}", "Fewer reps, more weight, 2 min rest", v.mode == "heavy", C.amber, Modifier.weight(1f)) { store.setMode(date, v.key, "heavy") }
+                        ModeBtn("Heavy · ${ex.heavy}", "Fewer reps, more weight", v.mode == "heavy", C.amber, Modifier.weight(1f)) { store.setMode(date, v.key, "heavy") }
                         ModeBtn("Form · ${ex.reps}", "Usual range, controlled, lighter", v.mode == "form", C.sky, Modifier.weight(1f)) { store.setMode(date, v.key, "form") }
                     }
                     Spacer(Modifier.height(10.dp))

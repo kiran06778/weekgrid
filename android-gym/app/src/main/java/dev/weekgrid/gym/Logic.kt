@@ -7,7 +7,6 @@ import kotlin.math.roundToInt
 
 const val KG_STEP = 2.5
 const val KG_MAX = 50.0
-const val HEAVY_REST = 120
 const val WARMUP_SECS = 300
 val REST_CHOICES = listOf(60, 90, 120)
 val DAYS = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -159,4 +158,4 @@ fun cardioStatus(secs: Int, goal: Int) = when {
     else -> "missed"
 }
 
-fun restFor(st: AppState, mode: String) = if (mode == "heavy") maxOf(st.settings.rest, HEAVY_REST) else st.settings.rest
+fun restFor(st: AppState, date: String): Int = st.logs[date]?.rest ?: st.settings.rest
