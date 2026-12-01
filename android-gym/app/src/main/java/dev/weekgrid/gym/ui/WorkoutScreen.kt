@@ -20,6 +20,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,6 +62,8 @@ import dev.weekgrid.gym.Exercise
 import dev.weekgrid.gym.Last
 import dev.weekgrid.gym.SetLog
 import dev.weekgrid.gym.Store
+import dev.weekgrid.gym.WATER_GYM
+import dev.weekgrid.gym.WATER_PRESETS
 import dev.weekgrid.gym.activeExercise
 import dev.weekgrid.gym.cleanKg
 import dev.weekgrid.gym.exKey
@@ -80,9 +84,11 @@ import dev.weekgrid.gym.repButtons
 import dev.weekgrid.gym.repsFor
 import dev.weekgrid.gym.restFor
 import dev.weekgrid.gym.secButtons
+import dev.weekgrid.gym.sessionStarted
 import dev.weekgrid.gym.setsFor
 import dev.weekgrid.gym.suggestedKg
 import dev.weekgrid.gym.suggestion
+import dev.weekgrid.gym.waterSummary
 import dev.weekgrid.gym.workoutFor
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -116,6 +122,7 @@ class ExView(st: AppState, date: String, val ex: Exercise) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkoutScreen(store: Store, d: LocalDate, back: () -> Unit) {
     val st = store.state
@@ -133,6 +140,7 @@ fun WorkoutScreen(store: Store, d: LocalDate, back: () -> Unit) {
     val pick = remember { mutableStateMapOf<String, Int>() }
     var adding by remember { mutableStateOf(false) }
     var packing by remember { mutableStateOf(false) }
+    var waterDialog by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     val list = rememberLazyListState()
@@ -165,6 +173,25 @@ fun WorkoutScreen(store: Store, d: LocalDate, back: () -> Unit) {
                 Spacer(Modifier.height(14.dp))
                 Bar(if (p.total > 0) p.done.toFloat() / p.total else 0f, if (log?.done == true) C.mint else C.gym)
                 T("${p.done} of ${p.total} sets logged", 13.sp, C.muted, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+                if (sessionStarted(st, date)) {
+                    val ws = waterSummary(st, date)
+                    Spacer(Modifier.height(8.dp))
+                    Panel(pad = 12.dp) {
+                        WaterGoalLine("Gym water", ws.gym, st.settings.waterGymGoal, C.gym)
+                        Spacer(Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            WATER_PRESETS.forEach { ml ->
+                                Chip("+$ml ml", false, {
+                                    if (store.addWater(date, ml, WATER_GYM)) buzz(ctx, 12)
+                                })
+                            }
+                            Chip("Custom", false, { waterDialog = true }, color = C.water)
+                        }
+                    }
+                }
             }
             itemsIndexed(views, key = { _, v -> v.key }) { _, v ->
                 ExerciseCard(
@@ -195,6 +222,7 @@ fun WorkoutScreen(store: Store, d: LocalDate, back: () -> Unit) {
 
     if (adding) AddExerciseDialog(store, date, close = { adding = false }) { openKey = it }
     if (packing) PackDialog(st.settings.pack, close = { packing = false }) { packing = false; store.finish(date); buzz(ctx, 40) }
+    if (waterDialog) GymWaterDialog(store, date) { waterDialog = false }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

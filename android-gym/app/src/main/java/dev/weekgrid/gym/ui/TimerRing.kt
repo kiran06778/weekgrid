@@ -55,6 +55,8 @@ import dev.weekgrid.gym.iso
 import dev.weekgrid.gym.mmss
 import dev.weekgrid.gym.progress
 import dev.weekgrid.gym.restFor
+import dev.weekgrid.gym.sessionStarted
+import dev.weekgrid.gym.waterSummary
 import dev.weekgrid.gym.workoutFor
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -83,6 +85,7 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var restGoFlash by remember { mutableStateOf(false) }
     var warmGoFlash by remember { mutableStateOf(false) }
+    var waterDialogDate by remember { mutableStateOf<String?>(null) }
 
     val anyTick = store.warmEnd > 0 || store.restEnd > 0 || store.holdRun?.running == true ||
         store.cardioRun?.running == true || store.dialOpen || restGoFlash || warmGoFlash
@@ -254,6 +257,23 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                     T(s.tag.uppercase(), 12.sp, s.accent, FontWeight.ExtraBold)
                 }
                 Spacer(Modifier.weight(1f))
+                if (s.kind in listOf("warm", "rest", "session")) {
+                    val timerDate = if (s.kind == "rest") store.restDate.ifBlank { iso(activeDate) } else iso(activeDate)
+                    if (sessionStarted(st, timerDate)) {
+                        val gymMl = waterSummary(st, timerDate).gym
+                        Box(
+                            Modifier
+                                .padding(end = 8.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(C.water.copy(alpha = 0.14f))
+                                .border(1.dp, C.water.copy(alpha = 0.5f), RoundedCornerShape(50))
+                                .clickable { waterDialogDate = timerDate }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            T(if (gymMl > 0) "+ Water · $gymMl ml" else "+ Water", 12.sp, C.water, FontWeight.Bold)
+                        }
+                    }
+                }
                 Box(
                     Modifier
                         .size(42.dp)
@@ -263,6 +283,7 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                         .clickable {
                             restGoFlash = false
                             warmGoFlash = false
+                            waterDialogDate = null
                             store.hideDial()
                         },
                     contentAlignment = Alignment.Center,
@@ -424,5 +445,9 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                 }
             }
         }
+    }
+
+    waterDialogDate?.let { d ->
+        GymWaterDialog(store, d) { waterDialogDate = null }
     }
 }

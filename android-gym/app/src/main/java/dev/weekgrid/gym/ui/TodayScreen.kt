@@ -124,6 +124,7 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
                 CardioCard(store, d) {
                     if (store.cardioRun?.running == true) store.openDial("cardio") else cardio = true
                 }
+                WaterCard(store, d)
                 if (d.isAfter(today)) T("Logging works on any day, including ahead.", 12.sp, C.dim, modifier = Modifier.padding(start = 4.dp))
                 Spacer(Modifier.height(20.dp))
             }

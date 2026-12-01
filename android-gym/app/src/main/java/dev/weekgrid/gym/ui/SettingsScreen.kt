@@ -58,6 +58,7 @@ fun SettingsScreen(store: Store, edit: (String) -> Unit) {
     val ctx = LocalContext.current
     var confirmReset by remember { mutableStateOf(false) }
     var newItem by remember { mutableStateOf("") }
+    var editWaterGoals by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) runCatching {
@@ -92,6 +93,17 @@ fun SettingsScreen(store: Store, edit: (String) -> Unit) {
                     colors = SwitchDefaults.colors(checkedTrackColor = C.sky, checkedThumbColor = C.bg),
                 )
             }
+        }
+
+        Panel {
+            Label("Water intake goals")
+            T(
+                "Daily total ${st.settings.waterGoal} ml · Regular ${st.settings.waterRegularGoal} ml · Gym ${st.settings.waterGymGoal} ml",
+                13.sp,
+                C.muted,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+            Btn("Edit goals", { editWaterGoals = true }, small = true, color = C.water)
         }
 
         Panel {
@@ -192,6 +204,7 @@ fun SettingsScreen(store: Store, edit: (String) -> Unit) {
     if (confirmReset) Confirm("Reset workouts?", "Your workouts and weekly plan go back to the defaults. Logged sets are kept.", "Reset", { confirmReset = false }) {
         store.resetWorkouts(); confirmReset = false
     }
+    if (editWaterGoals) WaterGoalsDialog(store) { editWaterGoals = false }
 }
 
 @Composable

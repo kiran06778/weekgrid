@@ -8,6 +8,9 @@ import kotlin.math.roundToInt
 const val KG_STEP = 2.5
 const val KG_MAX = 50.0
 const val WARMUP_SECS = 300
+const val WATER_REGULAR = "regular"
+const val WATER_GYM = "gym"
+val WATER_PRESETS = listOf(150, 200, 250, 400, 500)
 val REST_CHOICES = listOf(60, 90, 120)
 val DAYS = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 val DAY_NAMES = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -159,3 +162,23 @@ fun cardioStatus(secs: Int, goal: Int) = when {
 }
 
 fun restFor(st: AppState, date: String): Int = st.logs[date]?.rest ?: st.settings.rest
+
+// ---- Water intake ----
+data class WaterSummary(val regular: Int, val gym: Int, val total: Int)
+
+fun sessionStarted(st: AppState, date: String): Boolean = st.logs[date]?.start != null
+
+fun waterSummary(st: AppState, date: String): WaterSummary {
+    var regular = 0
+    var gym = 0
+    for (entry in st.logs[date]?.water ?: emptyList()) {
+        if (entry.type == WATER_GYM) gym += entry.ml else regular += entry.ml
+    }
+    return WaterSummary(regular = regular, gym = gym, total = regular + gym)
+}
+
+fun waterProgress(ml: Int, goal: Int): Float =
+    if (goal <= 0) 0f else (ml.toFloat() / goal).coerceIn(0f, 1f)
+
+fun cleanMl(v: String): Int? = v.trim().toIntOrNull()?.takeIf { it in 1..10000 }
+fun cleanWaterGoal(v: String): Int? = v.trim().toIntOrNull()?.takeIf { it in 100..20000 }

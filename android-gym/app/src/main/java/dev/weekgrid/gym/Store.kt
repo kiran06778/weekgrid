@@ -308,6 +308,35 @@ class Store(private val ctx: Context) {
         persist()
     }
 
+    // ---- Water intake ----
+    fun addWater(date: String, ml: Int, type: String = WATER_REGULAR, now: Long = System.currentTimeMillis()): Boolean {
+        if (ml !in 1..10000) return false
+        val normType = if (type == WATER_GYM) WATER_GYM else WATER_REGULAR
+        if (normType == WATER_GYM && !sessionStarted(state, date)) return false
+        update { st -> st.withLog(date) { it.copy(water = it.water + WaterLog(ml, now, normType)) } }
+        return true
+    }
+
+    fun removeWater(date: String, index: Int) {
+        update { st ->
+            val current = st.logs[date]?.water ?: return@update st
+            if (index !in current.indices) return@update st
+            st.withLog(date) { it.copy(water = current.filterIndexed { i, _ -> i != index }) }
+        }
+    }
+
+    fun setWaterGoals(total: Int, regular: Int, gym: Int) {
+        update { st ->
+            st.copy(
+                settings = st.settings.copy(
+                    waterGoal = total.coerceIn(100, 20000),
+                    waterRegularGoal = regular.coerceIn(100, 20000),
+                    waterGymGoal = gym.coerceIn(100, 20000),
+                )
+            )
+        }
+    }
+
     // ---- Backup ----
     fun export(): String = json.encodeToString(AppState.serializer(), state)
     fun import(text: String): Boolean {

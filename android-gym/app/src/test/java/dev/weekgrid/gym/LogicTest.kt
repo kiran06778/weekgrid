@@ -3,6 +3,7 @@ package dev.weekgrid.gym
 import dev.weekgrid.gym.ui.TIMER_BEEP_SAMPLE_RATE
 import dev.weekgrid.gym.ui.generateMicrowaveBeepPcm
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -112,5 +113,44 @@ class LogicTest {
         assertTrue(windowMax(2 * step + beepSamples / 2) > 10000)
         assertEquals(0, windowMax(beepSamples + gapSamples / 2))
         assertEquals(0, windowMax(step + beepSamples + gapSamples / 2))
+    }
+
+    @Test fun waterSummarySplitsRegularGymAndTotal() {
+        val d = "2026-12-01"
+        assertEquals(WaterSummary(0, 0, 0), waterSummary(AppState(), d))
+
+        val st = AppState(
+            logs = mapOf(
+                d to DayLog(
+                    water = listOf(
+                        WaterLog(200, 1000L, WATER_REGULAR),
+                        WaterLog(400, 2000L, WATER_REGULAR),
+                        WaterLog(350, 3000L, WATER_GYM),
+                        WaterLog(250, 4000L, WATER_GYM),
+                    )
+                )
+            )
+        )
+        assertEquals(WaterSummary(regular = 600, gym = 600, total = 1200), waterSummary(st, d))
+    }
+
+    @Test fun waterSessionGateAndCleaners() {
+        val d = "2026-12-01"
+        assertFalse(sessionStarted(AppState(), d))
+        assertFalse(sessionStarted(AppState(logs = mapOf(d to DayLog(start = null))), d))
+        assertTrue(sessionStarted(AppState(logs = mapOf(d to DayLog(start = 12345L))), d))
+
+        assertNull(cleanMl("0"))
+        assertNull(cleanMl("abc"))
+        assertNull(cleanMl("15000"))
+        assertEquals(250, cleanMl(" 250 "))
+
+        assertNull(cleanWaterGoal("50"))
+        assertNull(cleanWaterGoal("25000"))
+        assertEquals(3500, cleanWaterGoal("3500"))
+
+        assertEquals(0f, waterProgress(500, 0), 0.0001f)
+        assertEquals(0.5f, waterProgress(1500, 3000), 0.0001f)
+        assertEquals(1f, waterProgress(4000, 3000), 0.0001f)
     }
 }

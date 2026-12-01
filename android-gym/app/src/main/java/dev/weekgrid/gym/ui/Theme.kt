@@ -56,6 +56,7 @@ object C {
     val coral = Color(0xFFD99AA0)
     val amber = Color(0xFFE3B66B)
     val sky = Color(0xFF8DB4E2)
+    val water = Color(0xFF4CC9F0)
 }
 
 @Composable

@@ -29,6 +29,7 @@ import dev.weekgrid.gym.filled
 import dev.weekgrid.gym.fmtKg
 import dev.weekgrid.gym.kgNum
 import dev.weekgrid.gym.mmss
+import dev.weekgrid.gym.waterSummary
 import dev.weekgrid.gym.workoutFor
 import java.time.LocalDate
 
@@ -97,6 +98,10 @@ fun HistoryScreen(store: Store, open: (LocalDate) -> Unit) {
                         }
                         if (volume > 0) T("Volume: ${fmtKg(volume)} kg", 12.sp, C.muted, modifier = Modifier.padding(top = 8.dp))
                         l.cardio?.let { c -> T("Cardio: ${c.name} ${mmss(c.secs.toLong())} of ${c.goal / 60} min · ${c.status}", 13.sp, C.sky, modifier = Modifier.padding(top = 6.dp)) }
+                        if (l.water.isNotEmpty()) {
+                            val ws = waterSummary(st, d)
+                            T("Water: ${ws.total} ml (${ws.regular} regular · ${ws.gym} gym)", 13.sp, C.water, modifier = Modifier.padding(top = 6.dp))
+                        }
                         Spacer(Modifier.height(10.dp))
                         Btn("Open this day", { open(day) }, small = true)
                     }

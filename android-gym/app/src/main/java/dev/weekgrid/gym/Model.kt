@@ -29,6 +29,9 @@ data class CardioPlan(val machine: String, val min: Int = 10)
 data class CardioLog(val machine: String, val name: String, val goal: Int, val secs: Int, val status: String)
 
 @Serializable
+data class WaterLog(val ml: Int, val at: Long, val type: String = "regular")
+
+@Serializable
 data class DayLog(
     val workoutId: String? = null,                      // picked for this day (overrides the schedule)
     val gym: Map<String, List<SetLog>> = emptyMap(),    // exercise key → sets
@@ -39,6 +42,7 @@ data class DayLog(
     val end: Long? = null,
     val done: Boolean = false,
     val rest: Int? = null,
+    val water: List<WaterLog> = emptyList(),
 )
 
 @Serializable
@@ -47,6 +51,9 @@ data class Settings(
     val pack: List<String> = listOf("Water bottle", "Towel", "Phone", "Earphones", "Keys", "Wallet or ID card", "Locker emptied"),
     val kgCustom: List<Double> = emptyList(),
     val sound: Boolean = true,
+    val waterGoal: Int = 3000,
+    val waterRegularGoal: Int = 2000,
+    val waterGymGoal: Int = 1000,
 )
 
 @Serializable
