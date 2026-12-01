@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.weekgrid.gym.REST_CHOICES
 import dev.weekgrid.gym.Store
+import dev.weekgrid.gym.cancelTimerDoneAlert
 import dev.weekgrid.gym.hms
 import dev.weekgrid.gym.iso
 import dev.weekgrid.gym.mmss
@@ -101,6 +102,7 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
             if (store.warmEnd > 0 && now >= store.warmEnd) {
                 buzz(ctx, pattern = longArrayOf(0, 220, 120, 220))
                 if (store.state.settings.sound) playTimerBeep(ctx)
+                cancelTimerDoneAlert(ctx)
                 store.stopWarmup()
                 warmGoFlash = true
             }
@@ -108,12 +110,14 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
             if (h != null && h.running && now >= h.end) {
                 buzz(ctx, pattern = longArrayOf(0, 260, 100, 260))
                 if (store.state.settings.sound) playTimerBeep(ctx)
+                cancelTimerDoneAlert(ctx)
                 val nxt = store.finishHold(h.total, now = now)
                 if (nxt?.next == true && nxt.key != null) onHoldTransition?.invoke(nxt.key)
             }
             if (store.restEnd > 0 && now >= store.restEnd) {
                 buzz(ctx, pattern = longArrayOf(0, 250, 120, 250))
                 if (store.state.settings.sound) playTimerBeep(ctx)
+                cancelTimerDoneAlert(ctx)
                 store.stopRest()
                 restGoFlash = true
             }
@@ -123,6 +127,7 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                 if (el >= cRun.goal && !cRun.rang) {
                     buzz(ctx, pattern = longArrayOf(0, 300, 150, 300, 150, 500))
                     if (store.state.settings.sound) playTimerBeep(ctx)
+                    cancelTimerDoneAlert(ctx)
                     val m = store.state.machines.find { it.id == cRun.machine }
                     if (m?.mode == "down") {
                         store.saveCardio(cRun.date, m, cRun.goal, cRun.goal)

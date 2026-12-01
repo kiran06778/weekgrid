@@ -1,5 +1,7 @@
 package dev.weekgrid.gym.ui
 
+import android.Manifest
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,8 +49,12 @@ import dev.weekgrid.gym.Exercise
 import dev.weekgrid.gym.REST_CHOICES
 import dev.weekgrid.gym.Store
 import dev.weekgrid.gym.Workout
+import dev.weekgrid.gym.canPostNotifications
 import dev.weekgrid.gym.fmtKg
 import dev.weekgrid.gym.mmss
+import dev.weekgrid.gym.postWaterReminderNow
+import dev.weekgrid.gym.syncGymNotifications
+import dev.weekgrid.gym.syncWaterReminder
 import java.time.LocalDate
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -59,6 +65,14 @@ fun SettingsScreen(store: Store, edit: (String) -> Unit) {
     var confirmReset by remember { mutableStateOf(false) }
     var newItem by remember { mutableStateOf("") }
     var editWaterGoals by remember { mutableStateOf(false) }
+    var notifGranted by remember { mutableStateOf(canPostNotifications(ctx)) }
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notifGranted = granted || canPostNotifications(ctx)
+        if (notifGranted) {
+            syncGymNotifications(ctx, store)
+            syncWaterReminder(ctx, store.state.settings)
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) runCatching {
@@ -104,6 +118,51 @@ fun SettingsScreen(store: Store, edit: (String) -> Unit) {
                 modifier = Modifier.padding(bottom = 10.dp),
             )
             Btn("Edit goals", { editWaterGoals = true }, small = true, color = C.water)
+        }
+
+        Panel {
+            Label("Notifications")
+            if (Build.VERSION.SDK_INT >= 33 && !notifGranted) {
+                Btn(
+                    "Allow notifications",
+                    { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                    Modifier.fillMaxWidth(),
+                    primary = true,
+                    color = C.water,
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    T("Water reminder", 14.sp, weight = FontWeight.SemiBold)
+                    T("${st.settings.waterRemindMl} ml every ${st.settings.waterRemindHours}h · 7 AM – 10 PM", 12.sp, C.muted)
+                }
+                Btn("Test", { postWaterReminderNow(ctx, st.settings, st) }, small = true)
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = st.settings.waterRemind,
+                    onCheckedChange = { on -> store.setWaterReminder(enabled = on) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = C.water, checkedThumbColor = C.bg),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(250, 400, 500).forEach { ml ->
+                    Chip("$ml ml", st.settings.waterRemindMl == ml, { store.setWaterReminder(ml = ml) }, color = C.water)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(1, 2, 3).forEach { hrs ->
+                    Chip("Every ${hrs}h", st.settings.waterRemindHours == hrs, { store.setWaterReminder(hours = hrs) }, color = C.sky)
+                }
+            }
+            T(
+                "Running workout sessions, warmup, rest, timed sets, and cardio also show live notifications.",
+                12.sp,
+                C.muted,
+                modifier = Modifier.padding(top = 10.dp),
+            )
         }
 
         Panel {

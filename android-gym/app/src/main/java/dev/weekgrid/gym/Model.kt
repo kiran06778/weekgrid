@@ -54,6 +54,11 @@ data class Settings(
     val waterGoal: Int = 3000,
     val waterRegularGoal: Int = 2000,
     val waterGymGoal: Int = 1000,
+    val waterRemind: Boolean = true,
+    val waterRemindMl: Int = 400,
+    val waterRemindHours: Int = 2,
+    val waterRemindStartHour: Int = 7,
+    val waterRemindEndHour: Int = 22,
 )
 
 @Serializable

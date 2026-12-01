@@ -90,6 +90,8 @@ class Store(private val ctx: Context) {
         } else {
             state = seedState()
         }
+        syncGymNotifications(ctx, this)
+        syncWaterReminder(ctx, state.settings)
     }
 
     fun seedState(): AppState {
@@ -114,6 +116,7 @@ class Store(private val ctx: Context) {
         cardioRun = r
         if (r == null && dialKind == "cardio") dialOpen = false
         persist()
+        syncGymNotifications(ctx, this)
     }
 
     // ---- Dial helpers ----
@@ -137,16 +140,19 @@ class Store(private val ctx: Context) {
     // ---- Day log helpers ----
     private fun AppState.withLog(date: String, f: (DayLog) -> DayLog) = copy(logs = logs + (date to f(logs[date] ?: DayLog())))
 
-    fun writeSet(date: String, key: String, j: Int, kg: String? = null, reps: String? = null, now: Long = System.currentTimeMillis()) = update { st ->
-        st.withLog(date) { log ->
-            val arr = (log.gym[key] ?: emptyList()).toMutableList()
-            while (arr.size <= j) arr.add(SetLog())
-            var s = arr[j]
-            if (kg != null) s = s.copy(kg = kg)
-            if (reps != null) s = s.copy(reps = reps, at = if (reps.isBlank()) 0 else if (s.at == 0L) now else s.at)
-            arr[j] = s
-            log.copy(gym = log.gym + (key to arr), start = log.start ?: if (reps?.isNotBlank() == true) now else null)
+    fun writeSet(date: String, key: String, j: Int, kg: String? = null, reps: String? = null, now: Long = System.currentTimeMillis()) {
+        update { st ->
+            st.withLog(date) { log ->
+                val arr = (log.gym[key] ?: emptyList()).toMutableList()
+                while (arr.size <= j) arr.add(SetLog())
+                var s = arr[j]
+                if (kg != null) s = s.copy(kg = kg)
+                if (reps != null) s = s.copy(reps = reps, at = if (reps.isBlank()) 0 else if (s.at == 0L) now else s.at)
+                arr[j] = s
+                log.copy(gym = log.gym + (key to arr), start = log.start ?: if (reps?.isNotBlank() == true) now else null)
+            }
         }
+        syncGymNotifications(ctx, this)
     }
 
     fun clearSet(date: String, key: String, j: Int) = update { st ->
@@ -183,10 +189,22 @@ class Store(private val ctx: Context) {
 
     fun pickWorkout(date: String, id: String?) = update { st -> st.withLog(date) { it.copy(workoutId = id) } }
 
-    fun finish(date: String) = update { st -> st.withLog(date) { it.copy(done = true, end = it.end ?: System.currentTimeMillis()) } }
-    fun reopen(date: String) = update { st -> st.withLog(date) { it.copy(done = false, end = null) } }
-    fun endSessionClock(date: String) = update { st -> st.withLog(date) { it.copy(end = System.currentTimeMillis()) } }
-    fun resumeSessionClock(date: String) = update { st -> st.withLog(date) { it.copy(end = null) } }
+    fun finish(date: String) {
+        update { st -> st.withLog(date) { it.copy(done = true, end = it.end ?: System.currentTimeMillis()) } }
+        syncGymNotifications(ctx, this)
+    }
+    fun reopen(date: String) {
+        update { st -> st.withLog(date) { it.copy(done = false, end = null) } }
+        syncGymNotifications(ctx, this)
+    }
+    fun endSessionClock(date: String) {
+        update { st -> st.withLog(date) { it.copy(end = System.currentTimeMillis()) } }
+        syncGymNotifications(ctx, this)
+    }
+    fun resumeSessionClock(date: String) {
+        update { st -> st.withLog(date) { it.copy(end = null) } }
+        syncGymNotifications(ctx, this)
+    }
 
     fun addCustomKg(v: Double) = update { st ->
         if (v in KG_PRESETS || v in st.settings.kgCustom) st else st.copy(settings = st.settings.copy(kgCustom = st.settings.kgCustom + v))
@@ -203,6 +221,7 @@ class Store(private val ctx: Context) {
         warmEnd = now + WARMUP_SECS * 1000L
         dialKind = "warm"
         dialOpen = true
+        syncGymNotifications(ctx, this)
     }
 
     fun addWarmup(secs: Int) {
@@ -216,11 +235,13 @@ class Store(private val ctx: Context) {
         }
         dialKind = "warm"
         dialOpen = true
+        syncGymNotifications(ctx, this)
     }
 
     fun stopWarmup() {
         warmEnd = 0L
         if (dialKind == "warm") dialOpen = false
+        syncGymNotifications(ctx, this)
     }
 
     // ---- Timed exercise set ----
@@ -239,6 +260,7 @@ class Store(private val ctx: Context) {
         dialKind = "hold"
         dialOpen = true
         persist()
+        syncGymNotifications(ctx, this)
     }
 
     fun toggleHold(now: Long = System.currentTimeMillis()) {
@@ -249,12 +271,14 @@ class Store(private val ctx: Context) {
             h.copy(running = true, end = now + h.leftMs)
         }
         persist()
+        syncGymNotifications(ctx, this)
     }
 
     fun cancelHold() {
         holdRun = null
         if (dialKind == "hold") dialOpen = false
         persist()
+        syncGymNotifications(ctx, this)
     }
 
     fun finishHold(secsOverride: Int? = null, now: Long = System.currentTimeMillis()): ActiveEx? {
@@ -267,6 +291,7 @@ class Store(private val ctx: Context) {
         val exs = exercisesFor(state, LocalDate.parse(h.date))
         val nxt = activeExercise(state, h.date, exs, h.key)
         startRest(restFor(state, h.date), nxt.name, nxt.sub, date = h.date, now = now)
+        syncGymNotifications(ctx, this)
         return nxt
     }
 
@@ -280,6 +305,7 @@ class Store(private val ctx: Context) {
         dialKind = "rest"
         dialOpen = true
         persist()
+        syncGymNotifications(ctx, this)
     }
 
     fun setSessionRest(date: String, secs: Int) {
@@ -296,6 +322,7 @@ class Store(private val ctx: Context) {
             dialKind = "rest"
             dialOpen = true
             persist()
+            syncGymNotifications(ctx, this)
         } else {
             val base = if (restDate.isNotBlank()) restFor(state, restDate) else state.settings.rest
             startRest(base + secs)
@@ -306,6 +333,7 @@ class Store(private val ctx: Context) {
         restEnd = 0L
         if (dialKind == "rest") dialOpen = false
         persist()
+        syncGymNotifications(ctx, this)
     }
 
     // ---- Water intake ----
@@ -314,6 +342,7 @@ class Store(private val ctx: Context) {
         val normType = if (type == WATER_GYM) WATER_GYM else WATER_REGULAR
         if (normType == WATER_GYM && !sessionStarted(state, date)) return false
         update { st -> st.withLog(date) { it.copy(water = it.water + WaterLog(ml, now, normType)) } }
+        syncGymNotifications(ctx, this)
         return true
     }
 
@@ -323,6 +352,7 @@ class Store(private val ctx: Context) {
             if (index !in current.indices) return@update st
             st.withLog(date) { it.copy(water = current.filterIndexed { i, _ -> i != index }) }
         }
+        syncGymNotifications(ctx, this)
     }
 
     fun setWaterGoals(total: Int, regular: Int, gym: Int) {
@@ -337,13 +367,50 @@ class Store(private val ctx: Context) {
         }
     }
 
+    fun setWaterReminder(
+        enabled: Boolean = state.settings.waterRemind,
+        ml: Int = state.settings.waterRemindMl,
+        hours: Int = state.settings.waterRemindHours,
+    ) {
+        update { st ->
+            st.copy(
+                settings = st.settings.copy(
+                    waterRemind = enabled,
+                    waterRemindMl = ml.coerceIn(50, 2000),
+                    waterRemindHours = hours.coerceIn(1, 12),
+                )
+            )
+        }
+        syncWaterReminder(ctx, state.settings)
+    }
+
     // ---- Backup ----
     fun export(): String = json.encodeToString(AppState.serializer(), state)
     fun import(text: String): Boolean {
         val st = runCatching { json.decodeFromString<AppState>(text) }.getOrNull() ?: return false
         if (st.workouts.isEmpty() && st.logs.isEmpty()) return false
         update { st }
+        syncGymNotifications(ctx, this)
+        syncWaterReminder(ctx, state.settings)
         return true
     }
     fun resetWorkouts() = update { it.copy(workouts = seedState().workouts, schedule = seedState().schedule) }
+}
+
+internal fun readSavedAppState(ctx: Context): AppState? {
+    val f = File(ctx.filesDir, "weekgrid-gym.json")
+    return runCatching { json.decodeFromString<Saved>(f.readText()).state }.getOrNull()
+}
+
+internal fun appendWaterOffline(ctx: Context, date: String, ml: Int, type: String, now: Long = System.currentTimeMillis()) {
+    if (ml !in 1..10000) return
+    val f = File(ctx.filesDir, "weekgrid-gym.json")
+    val saved = runCatching { json.decodeFromString<Saved>(f.readText()) }.getOrNull() ?: return
+    val normType = if (type == WATER_GYM) WATER_GYM else WATER_REGULAR
+    if (normType == WATER_GYM && !sessionStarted(saved.state, date)) return
+    val oldLog = saved.state.logs[date] ?: DayLog()
+    val updatedState = saved.state.copy(logs = saved.state.logs + (date to oldLog.copy(water = oldLog.water + WaterLog(ml, now, normType))))
+    val tmp = File(f.path + ".tmp")
+    tmp.writeText(json.encodeToString(Saved.serializer(), saved.copy(state = updatedState)))
+    tmp.renameTo(f)
 }

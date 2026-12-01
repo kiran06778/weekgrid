@@ -1,6 +1,7 @@
 package dev.weekgrid.gym
 
 import java.time.LocalDate
+import java.time.LocalDateTime
 import kotlin.math.roundToInt
 
 // Pure gym logic: state in, results out. Mirrors the WeekGrid website's gym.js.
@@ -182,3 +183,24 @@ fun waterProgress(ml: Int, goal: Int): Float =
 
 fun cleanMl(v: String): Int? = v.trim().toIntOrNull()?.takeIf { it in 1..10000 }
 fun cleanWaterGoal(v: String): Int? = v.trim().toIntOrNull()?.takeIf { it in 100..20000 }
+
+fun nextWaterReminderAt(
+    now: LocalDateTime,
+    intervalHours: Int = 2,
+    startHour: Int = 7,
+    endHour: Int = 22,
+): LocalDateTime {
+    val step = intervalHours.coerceIn(1, 12)
+    val start = startHour.coerceIn(0, 23)
+    val end = endHour.coerceIn(start, 23)
+    val todayStart = now.toLocalDate().atTime(start, 0)
+    if (now < todayStart) return todayStart
+    val next = now.plusHours(step.toLong()).withSecond(0).withNano(0)
+    val nextStart = next.toLocalDate().atTime(start, 0)
+    val nextEnd = next.toLocalDate().atTime(end, 0)
+    return when {
+        next < nextStart -> nextStart
+        next > nextEnd -> next.toLocalDate().plusDays(1).atTime(start, 0)
+        else -> next
+    }
+}

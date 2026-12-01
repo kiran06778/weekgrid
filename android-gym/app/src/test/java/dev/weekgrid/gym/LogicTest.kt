@@ -8,6 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.LocalDateTime
 import kotlin.math.abs
 
 class LogicTest {
@@ -152,5 +153,36 @@ class LogicTest {
         assertEquals(0f, waterProgress(500, 0), 0.0001f)
         assertEquals(0.5f, waterProgress(1500, 3000), 0.0001f)
         assertEquals(1f, waterProgress(4000, 3000), 0.0001f)
+    }
+
+    @Test fun nextWaterReminderRespectsIntervalAndWakingWindow() {
+        assertEquals(
+            LocalDateTime.of(2026, 12, 1, 7, 0),
+            nextWaterReminderAt(LocalDateTime.of(2026, 12, 1, 5, 30)),
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 12, 1, 9, 0),
+            nextWaterReminderAt(LocalDateTime.of(2026, 12, 1, 7, 0)),
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 12, 1, 21, 30),
+            nextWaterReminderAt(LocalDateTime.of(2026, 12, 1, 19, 30)),
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 12, 1, 22, 0),
+            nextWaterReminderAt(LocalDateTime.of(2026, 12, 1, 20, 0)),
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 12, 2, 7, 0),
+            nextWaterReminderAt(LocalDateTime.of(2026, 12, 1, 21, 0)),
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 12, 2, 7, 0),
+            nextWaterReminderAt(LocalDateTime.of(2026, 12, 1, 23, 30)),
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 12, 1, 13, 15),
+            nextWaterReminderAt(LocalDateTime.of(2026, 12, 1, 10, 15), intervalHours = 3),
+        )
     }
 }

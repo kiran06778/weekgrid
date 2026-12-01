@@ -1,11 +1,14 @@
 package dev.weekgrid.gym
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -55,17 +58,46 @@ sealed interface Screen {
     data class Edit(val id: String) : Screen
 }
 
-object App { lateinit var store: Store }
+object App {
+    lateinit var store: Store
+    @Volatile var foreground: Boolean = false
+    fun isReady(): Boolean = ::store.isInitialized
+}
 
 class MainActivity : ComponentActivity() {
+    private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && App.isReady()) {
+            syncGymNotifications(applicationContext, App.store)
+            syncWaterReminder(applicationContext, App.store.state.settings)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(C.bg.toArgb()), SystemBarStyle.dark(C.bg.toArgb()))
-        if (!isStoreReady()) App.store = Store(applicationContext)
+        createNotificationChannels(applicationContext)
+        if (!App.isReady()) App.store = Store(applicationContext)
+        if (Build.VERSION.SDK_INT >= 33 && !canPostNotifications(applicationContext)) {
+            runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
+        syncGymNotifications(applicationContext, App.store)
+        syncWaterReminder(applicationContext, App.store.state.settings)
         setContent { GymTheme { Root(App.store) } }
     }
 
-    private fun isStoreReady() = runCatching { App.store; true }.getOrDefault(false)
+    override fun onResume() {
+        super.onResume()
+        App.foreground = true
+        if (App.isReady()) {
+            cancelTimerDoneAlert(applicationContext)
+            syncGymNotifications(applicationContext, App.store)
+        }
+    }
+
+    override fun onPause() {
+        App.foreground = false
+        super.onPause()
+    }
 }
 
 @Composable
