@@ -42,6 +42,7 @@ import dev.weekgrid.gym.ui.C
 import dev.weekgrid.gym.ui.GymTheme
 import dev.weekgrid.gym.ui.HistoryScreen
 import dev.weekgrid.gym.ui.RestBar
+import dev.weekgrid.gym.ui.SceneBackground
 import dev.weekgrid.gym.ui.SettingsScreen
 import dev.weekgrid.gym.ui.T
 import dev.weekgrid.gym.ui.TimerRingOverlay
@@ -114,45 +115,72 @@ fun Root(store: Store) {
     }
     BackHandler(enabled = stack.size > 1) { back() }
 
-    Box(Modifier.fillMaxSize().background(C.bg).statusBarsPadding().navigationBarsPadding()) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f)) {
-                AnimatedContent(
-                    targetState = top,
-                    transitionSpec = {
-                        val deeper = targetState is Screen.Log || targetState is Screen.Edit
-                        val shallower = initialState is Screen.Log || initialState is Screen.Edit
-                        when {
-                            deeper -> (slideInHorizontally(tween(320)) { it / 3 } + fadeIn(tween(320))) togetherWith fadeOut(tween(200))
-                            shallower -> fadeIn(tween(250)) togetherWith (slideOutHorizontally(tween(280)) { it / 3 } + fadeOut(tween(220)))
-                            else -> fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+    Box(Modifier.fillMaxSize().background(C.bg)) {
+        SceneBackground(
+            store = store,
+            focusDate = (top as? Screen.Log)?.date ?: LocalDate.now(),
+            paused = top is Screen.Log || store.dialOpen,
+        )
+        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) {
+                    AnimatedContent(
+                        targetState = top,
+                        transitionSpec = {
+                            val deeper = targetState is Screen.Log || targetState is Screen.Edit
+                            val shallower = initialState is Screen.Log || initialState is Screen.Edit
+                            when {
+                                deeper -> (slideInHorizontally(tween(320)) { it / 3 } + fadeIn(tween(320))) togetherWith fadeOut(tween(200))
+                                shallower -> fadeIn(tween(250)) togetherWith (slideOutHorizontally(tween(280)) { it / 3 } + fadeOut(tween(220)))
+                                else -> fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+                            }
+                        },
+                        label = "screens",
+                    ) { s ->
+                        when (s) {
+                            Screen.Today -> TodayScreen(store) { go(Screen.Log(it)) }
+                            Screen.History -> HistoryScreen(store) { go(Screen.Log(it)) }
+                            Screen.Settings -> SettingsScreen(store) { go(Screen.Edit(it)) }
+                            is Screen.Log -> WorkoutScreen(store, s.date, ::back)
+                            is Screen.Edit -> WorkoutEditor(store, s.id, ::back)
                         }
-                    },
-                    label = "screens",
-                ) { s ->
-                    when (s) {
-                        Screen.Today -> TodayScreen(store) { go(Screen.Log(it)) }
-                        Screen.History -> HistoryScreen(store) { go(Screen.Log(it)) }
-                        Screen.Settings -> SettingsScreen(store) { go(Screen.Edit(it)) }
-                        is Screen.Log -> WorkoutScreen(store, s.date, ::back)
-                        is Screen.Edit -> WorkoutEditor(store, s.id, ::back)
+                    }
+                }
+                if (top !is Screen.Log && top !is Screen.Edit) {
+                    RestBar(store, Modifier.fillMaxWidth())
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 34.dp, vertical = 10.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(C.glassSolid)
+                            .border(1.dp, C.rim, RoundedCornerShape(18.dp))
+                            .padding(4.dp),
+                    ) {
+                        tabs.forEach { (s, name) ->
+                            val sel = top == s
+                            val ink = when (s) {
+                                Screen.Today -> C.mint
+                                Screen.History -> C.dayColors[0]
+                                else -> C.dayColors[6]
+                            }
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(if (sel) ink.copy(alpha = 0.16f) else C.bg.copy(alpha = 0f))
+                                    .then(if (sel) Modifier.border(1.dp, ink.copy(alpha = 0.45f), RoundedCornerShape(13.dp)) else Modifier)
+                                    .clickable { stack.clear(); stack.add(s) }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                T(name, 14.sp, if (sel) ink else C.muted, if (sel) FontWeight.Bold else FontWeight.Medium)
+                            }
+                        }
                     }
                 }
             }
-            if (top !is Screen.Log && top !is Screen.Edit) {
-                RestBar(store, Modifier.fillMaxWidth())
-                Row(Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 10.dp).clip(RoundedCornerShape(16.dp)).background(C.surface).border(1.dp, C.line, RoundedCornerShape(16.dp)).padding(4.dp)) {
-                    tabs.forEach { (s, name) ->
-                        val sel = top == s
-                        Box(
-                            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (sel) C.raise2 else C.surface)
-                                .clickable { stack.clear(); stack.add(s) }.padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) { T(name, 14.sp, if (sel) C.text else C.muted, if (sel) FontWeight.Bold else FontWeight.Medium) }
-                    }
-                }
-            }
+            TimerRingOverlay(store, activeDate = (top as? Screen.Log)?.date ?: LocalDate.now())
         }
-        TimerRingOverlay(store, activeDate = (top as? Screen.Log)?.date ?: LocalDate.now())
     }
 }

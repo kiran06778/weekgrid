@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -41,23 +42,39 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.LocalDate
 
 object C {
     val bg = Color(0xFF000000)
-    val surface = Color(0xFF0A0A0A)
-    val raise = Color(0xFF121212)
-    val raise2 = Color(0xFF181818)
-    val line = Color(0xFF1F1F1F)
+    val surface = Color(0xFF0A0A0E)
+    val raise = Color(0xFF121218)
+    val raise2 = Color(0xFF1A1A22)
+    val line = Color(0xFF23232E)
+    val glass = Color(0xA80E0E14)
+    val glassSolid = Color(0xE00E0E14)
+    val glassHi = Color(0x16FFFFFF)
+    val rim = Color(0x22FFFFFF)
     val text = Color(0xFFECECEC)
-    val muted = Color(0xFF7C7C7C)
-    val dim = Color(0xFF4A4A4A)
+    val muted = Color(0xFF8A8A94)
+    val dim = Color(0xFF52525D)
     val gym = Color(0xFFF2667A)
     val mint = Color(0xFF86CFB0)
     val coral = Color(0xFFD99AA0)
     val amber = Color(0xFFE3B66B)
     val sky = Color(0xFF8DB4E2)
     val water = Color(0xFF4CC9F0)
+    val dayColors = listOf(
+        Color(0xFF8FA8E8), // Mon
+        Color(0xFFB3A4E0), // Tue
+        Color(0xFF86CFB0), // Wed
+        Color(0xFFDCC08A), // Thu
+        Color(0xFFD99AA0), // Fri
+        Color(0xFF8FC4D6), // Sat
+        Color(0xFFD6A3C4), // Sun
+    )
 }
+
+fun dayAccent(d: LocalDate): Color = C.dayColors[(d.dayOfWeek.value - 1).mod(7)]
 
 @Composable
 fun GymTheme(content: @Composable () -> Unit) = MaterialTheme(
@@ -77,11 +94,26 @@ fun Label(text: String, modifier: Modifier = Modifier) =
     T(text.uppercase(), 11.sp, C.muted, FontWeight.Bold, modifier.padding(bottom = 6.dp))
 
 @Composable
-fun Panel(modifier: Modifier = Modifier, border: Color = C.line, bg: Color = C.raise, pad: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) =
+fun Panel(
+    modifier: Modifier = Modifier,
+    border: Color = C.rim,
+    bg: Color = C.glass,
+    pad: Dp = 16.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    val sheen = Brush.linearGradient(colors = listOf(C.glassHi, Color.Transparent))
     Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(bg).border(1.dp, border, RoundedCornerShape(18.dp)).padding(pad),
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(bg)
+            .background(sheen)
+            .border(1.dp, border, shape)
+            .padding(pad),
         content = content,
     )
+}
 
 @Composable
 fun Btn(

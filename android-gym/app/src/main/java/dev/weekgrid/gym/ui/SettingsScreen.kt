@@ -46,12 +46,16 @@ import dev.weekgrid.gym.CardioPlan
 import dev.weekgrid.gym.DAYS
 import dev.weekgrid.gym.DAY_NAMES
 import dev.weekgrid.gym.Exercise
+import dev.weekgrid.gym.MOTION_FULL
+import dev.weekgrid.gym.MOTION_LEVELS
+import dev.weekgrid.gym.MOTION_LITE
 import dev.weekgrid.gym.REST_CHOICES
 import dev.weekgrid.gym.Store
 import dev.weekgrid.gym.Workout
 import dev.weekgrid.gym.canPostNotifications
 import dev.weekgrid.gym.fmtKg
 import dev.weekgrid.gym.mmss
+import dev.weekgrid.gym.normMotion
 import dev.weekgrid.gym.postWaterReminderNow
 import dev.weekgrid.gym.syncGymNotifications
 import dev.weekgrid.gym.syncWaterReminder
@@ -89,6 +93,27 @@ fun SettingsScreen(store: Store, edit: (String) -> Unit) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         T("Settings", 34.sp, weight = FontWeight.Bold)
+
+        Panel {
+            Label("3D scene & motion")
+            val curMotion = normMotion(st.settings.motion)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MOTION_LEVELS.forEach { level ->
+                    val label = when (level) {
+                        MOTION_FULL -> "Full"
+                        MOTION_LITE -> "Lite"
+                        else -> "Off"
+                    }
+                    Chip(label, curMotion == level, { store.setMotion(level) }, color = C.mint)
+                }
+            }
+            T(
+                "Live 8-week 3D background grid, phone tilt, and glass glow. Pauses while logging sets.",
+                12.sp,
+                C.muted,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
 
         Panel {
             Label("Rest between sets")
@@ -257,7 +282,7 @@ fun SettingsScreen(store: Store, edit: (String) -> Unit) {
             Spacer(Modifier.height(8.dp))
             Btn("Reset workouts to defaults", { confirmReset = true }, danger = true, small = true)
         }
-        T("WeekGrid Gym 1.1", 12.sp, C.dim, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
+        T("WeekGrid Gym 1.2", 12.sp, C.dim, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
     }
 
     if (confirmReset) Confirm("Reset workouts?", "Your workouts and weekly plan go back to the defaults. Logged sets are kept.", "Reset", { confirmReset = false }) {

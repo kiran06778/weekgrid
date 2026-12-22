@@ -2,7 +2,10 @@ package dev.weekgrid.gym
 
 import java.time.LocalDate
 import java.time.LocalDateTime
+import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 // Pure gym logic: state in, results out. Mirrors the WeekGrid website's gym.js.
 
@@ -11,6 +14,13 @@ const val KG_MAX = 50.0
 const val WARMUP_SECS = 300
 const val WATER_REGULAR = "regular"
 const val WATER_GYM = "gym"
+const val MOTION_FULL = "full"
+const val MOTION_LITE = "lite"
+const val MOTION_OFF = "off"
+val MOTION_LEVELS = listOf(MOTION_FULL, MOTION_LITE, MOTION_OFF)
+const val SCENE_COLS = 7
+const val SCENE_ROWS = 8
+const val SCENE_GAP = 1.25f
 val WATER_PRESETS = listOf(150, 200, 250, 400, 500)
 val REST_CHOICES = listOf(60, 90, 120)
 val DAYS = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -203,4 +213,100 @@ fun nextWaterReminderAt(
         next > nextEnd -> next.toLocalDate().plusDays(1).atTime(start, 0)
         else -> next
     }
+}
+
+// ---- 3D 8-week scene & motion ----
+fun normMotion(raw: String?): String = when (raw?.trim()?.lowercase()) {
+    MOTION_LITE -> MOTION_LITE
+    MOTION_OFF -> MOTION_OFF
+    else -> MOTION_FULL
+}
+
+data class SceneCell(val date: String, val col: Int, val row: Int, val score: Float)
+data class Pt3(val x: Float, val y: Float, val z: Float)
+
+private fun DayLog.hasActivity(): Boolean =
+    done || start != null || cardio != null || water.isNotEmpty() || gym.values.any { sets -> sets.any { it.filled() } }
+
+fun firstLoggedDate(st: AppState): String? =
+    st.logs.entries.filter { it.value.hasActivity() }.minOfOrNull { it.key }
+
+fun daySceneScore(st: AppState, date: LocalDate, today: LocalDate): Float {
+    if (date.isAfter(today)) return -1f
+    val first = firstLoggedDate(st) ?: return -1f
+    val dStr = iso(date)
+    if (dStr < first) return -1f
+
+    val log = st.logs[dStr]
+    val pillars = mutableListOf<Float>()
+
+    val p = progress(st, date)
+    if (p.total > 0 || log?.done == true) {
+        val wScore = when {
+            log?.done == true -> 1f
+            p.total > 0 -> (p.done.toFloat() / p.total).coerceIn(0f, 1f)
+            else -> 0f
+        }
+        pillars.add(wScore)
+    }
+
+    val cLog = log?.cardio
+    val cPlan = st.cardioPlan[dayKey(date)]
+    if (cLog != null) {
+        val cScore = when (cLog.status) {
+            "done" -> 1f
+            "partial" -> 0.5f
+            else -> if (cLog.goal > 0) (cLog.secs.toFloat() / cLog.goal).coerceIn(0f, 1f) else 0f
+        }
+        pillars.add(cScore)
+    } else if (cPlan != null && date.isBefore(today)) {
+        pillars.add(0f)
+    }
+
+    val ws = waterSummary(st, dStr)
+    if (ws.total > 0) {
+        pillars.add(waterProgress(ws.total, st.settings.waterGoal))
+    }
+
+    return if (pillars.isEmpty()) -1f else (pillars.sum() / pillars.size).coerceIn(0f, 1f)
+}
+
+fun buildSceneCells(st: AppState, today: LocalDate): List<SceneCell> {
+    val curMonday = today.minusDays((today.dayOfWeek.value - 1).toLong())
+    val out = ArrayList<SceneCell>(SCENE_ROWS * SCENE_COLS)
+    for (r in 0 until SCENE_ROWS) {
+        val wk = curMonday.minusWeeks((SCENE_ROWS - 1 - r).toLong())
+        for (c in 0 until SCENE_COLS) {
+            val d = wk.plusDays(c.toLong())
+            out.add(SceneCell(iso(d), c, r, daySceneScore(st, d, today)))
+        }
+    }
+    return out
+}
+
+fun projectScenePoint(
+    x: Float,
+    y: Float,
+    z: Float,
+    width: Float,
+    height: Float,
+    yaw: Float,
+    pitch: Float,
+): Pt3 {
+    val cx = x - (SCENE_COLS - 1) * SCENE_GAP / 2f
+    val cz = z - (SCENE_ROWS - 1) * SCENE_GAP / 2f
+    val cy = cos(yaw)
+    val sy = sin(yaw)
+    val cp = cos(pitch)
+    val sp = sin(pitch)
+    val x1 = cx * cy - cz * sy
+    val z1 = cx * sy + cz * cy
+    val y1 = y * cp - z1 * sp
+    val z2 = y * sp + z1 * cp
+    val denom = (9f + z2).coerceAtLeast(0.5f)
+    val f = 9f / denom
+    val scale = min(width * 0.075f, height * 0.06f)
+    val ox = width * 0.5f
+    val oy = height * 0.58f
+    return Pt3(ox + x1 * scale * f, oy - y1 * scale * f, z2)
 }

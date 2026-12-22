@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,12 +35,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.weekgrid.gym.Store
 import dev.weekgrid.gym.dayKey
+import dev.weekgrid.gym.daySceneScore
 import dev.weekgrid.gym.exercisesFor
 import dev.weekgrid.gym.iso
 import dev.weekgrid.gym.mmss
@@ -62,22 +66,62 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
     var cardio by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
 
+    val accent = dayAccent(sel)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
-        Spacer(Modifier.height(14.dp))
-        T(if (sel == today) "Today" else if (sel == today.minusDays(1)) "Yesterday" else if (sel == today.plusDays(1)) "Tomorrow" else sel.format(DateTimeFormatter.ofPattern("EEEE")), 34.sp, weight = FontWeight.Bold)
-        T(sel.format(DateTimeFormatter.ofPattern("d MMMM yyyy")), 14.sp, C.muted)
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(accent.copy(alpha = 0.20f), Color.Transparent),
+                        radius = 520f,
+                    )
+                )
+                .padding(vertical = 6.dp),
+        ) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    T(
+                        sel.format(DateTimeFormatter.ofPattern("EEEE")),
+                        36.sp,
+                        color = accent,
+                        weight = FontWeight.ExtraBold,
+                    )
+                    val relBadge = when (sel) {
+                        today -> "Today"
+                        today.minusDays(1) -> "Yesterday"
+                        today.plusDays(1) -> "Tomorrow"
+                        else -> null
+                    }
+                    if (relBadge != null) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(accent)
+                                .padding(horizontal = 10.dp, vertical = 3.dp),
+                        ) {
+                            T(relBadge, 12.sp, Color.Black, FontWeight.ExtraBold)
+                        }
+                    }
+                }
+                T(sel.format(DateTimeFormatter.ofPattern("d MMMM yyyy")), 14.sp, C.muted, FontWeight.Medium)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
         WeekStrip(store, sel, today) { selS = iso(it); picking = false }
         Spacer(Modifier.height(16.dp))
 
         AnimatedContent(sel, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) }, label = "day") { d ->
+            val dAccent = dayAccent(d)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val w = workoutFor(st, d)
                 val log = st.logs[iso(d)]
                 val exs = exercisesFor(st, d)
                 val p = progress(st, d)
                 if (w == null && exs.isEmpty() || picking) {
-                    Panel {
+                    Panel(border = dAccent.copy(alpha = 0.30f)) {
                         T(if (picking) "Pick a workout" else "Rest day", 22.sp, weight = FontWeight.Bold)
                         T(if (picking) "Only changes this day." else "Nothing planned. Recover, or train anyway.", 14.sp, C.muted)
                         Spacer(Modifier.height(14.dp))
@@ -88,7 +132,7 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
                         if (picking) { Spacer(Modifier.height(10.dp)); Btn("Cancel", { picking = false }, small = true) }
                     }
                 } else {
-                    Panel(border = if (log?.done == true) C.mint.copy(alpha = .5f) else C.line) {
+                    Panel(border = if (log?.done == true) C.mint.copy(alpha = .55f) else dAccent.copy(alpha = .36f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 T(w?.name ?: "Extra workout", 24.sp, weight = FontWeight.Bold)
@@ -121,10 +165,10 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
                         )
                     }
                 }
+                WaterCard(store, d)
                 CardioCard(store, d) {
                     if (store.cardioRun?.running == true) store.openDial("cardio") else cardio = true
                 }
-                WaterCard(store, d)
                 if (d.isAfter(today)) T("Logging works on any day, including ahead.", 12.sp, C.dim, modifier = Modifier.padding(start = 4.dp))
                 Spacer(Modifier.height(20.dp))
             }
@@ -143,36 +187,88 @@ fun duration(start: Long?, end: Long?): String? {
 fun WeekStrip(store: Store, sel: LocalDate, today: LocalDate, pick: (LocalDate) -> Unit) {
     val monday = sel.minusDays((sel.dayOfWeek.value - 1).toLong())
     Row(verticalAlignment = Alignment.CenterVertically) {
-        T("‹", 26.sp, C.muted, modifier = Modifier.clip(CircleShape).clickable { pick(sel.minusWeeks(1)) }.padding(horizontal = 8.dp))
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(C.glass)
+                .border(1.dp, C.rim, CircleShape)
+                .clickable { pick(sel.minusWeeks(1)) },
+            contentAlignment = Alignment.Center,
+        ) {
+            T("‹", 22.sp, C.muted, FontWeight.Bold)
+        }
+        Spacer(Modifier.width(6.dp))
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             (0..6).forEach { i ->
                 val d = monday.plusDays(i.toLong())
                 val isSel = d == sel
+                val dc = dayAccent(d)
                 val log = store.state.logs[iso(d)]
                 val p = progress(store.state, d)
+                val rawScore = daySceneScore(store.state, d, today).coerceIn(0f, 1f)
                 val dot: Color? = when {
                     log?.done == true -> C.mint
-                    p.done > 0 -> C.gym
+                    p.done > 0 || (log?.water?.isNotEmpty() == true) -> dc
                     workoutFor(store.state, d) != null -> C.dim
                     else -> null
                 }
-                val shape = RoundedCornerShape(12.dp)
-                Column(
-                    Modifier.weight(1f).clip(shape).background(if (isSel) C.raise2 else C.bg)
-                        .border(1.dp, if (isSel) C.gym.copy(alpha = .6f) else if (d == today) C.line else C.bg, shape)
-                        .clickable { pick(d) }.padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                val shape = RoundedCornerShape(14.dp)
+                val borderCol = when {
+                    isSel -> dc
+                    d == today -> dc.copy(alpha = 0.45f)
+                    else -> C.rim
+                }
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(64.dp)
+                        .graphicsLayer { translationY = if (isSel) -3.dp.toPx() else 0f }
+                        .clip(shape)
+                        .background(if (isSel) dc.copy(alpha = 0.14f) else C.glass)
+                        .border(if (isSel) 1.4.dp else 1.dp, borderCol, shape)
+                        .clickable { pick(d) },
                 ) {
-                    T(d.format(DateTimeFormatter.ofPattern("EEEEE")), 11.sp, if (isSel) C.text else C.muted, FontWeight.SemiBold)
-                    T(d.dayOfMonth.toString(), 16.sp, if (isSel) C.text else C.muted, FontWeight.Bold)
-                    Box(Modifier.padding(top = 4.dp).size(5.dp).clip(CircleShape).background(dot ?: Color.Transparent))
+                    if (rawScore > 0f) {
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .fillMaxHeight(rawScore.coerceIn(0.08f, 1f))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(dc.copy(alpha = 0.30f), dc.copy(alpha = 0.10f))
+                                    )
+                                ),
+                        )
+                    }
+                    Column(
+                        Modifier.fillMaxSize().padding(vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        T(d.format(DateTimeFormatter.ofPattern("EEEEE")), 11.sp, if (isSel) dc else C.muted, FontWeight.Bold)
+                        T(d.dayOfMonth.toString(), 16.sp, if (isSel) C.text else C.text.copy(alpha = 0.85f), FontWeight.ExtraBold)
+                        Box(Modifier.size(5.dp).clip(CircleShape).background(dot ?: Color.Transparent))
+                    }
                 }
             }
         }
-        T("›", 26.sp, C.muted, modifier = Modifier.clip(CircleShape).clickable { pick(sel.plusWeeks(1)) }.padding(horizontal = 8.dp))
+        Spacer(Modifier.width(6.dp))
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(C.glass)
+                .border(1.dp, C.rim, CircleShape)
+                .clickable { pick(sel.plusWeeks(1)) },
+            contentAlignment = Alignment.Center,
+        ) {
+            T("›", 22.sp, C.muted, FontWeight.Bold)
+        }
     }
     if (ChronoUnit.WEEKS.between(today.minusDays((today.dayOfWeek.value - 1).toLong()), monday) != 0L || sel != today) {
-        T("Back to today", 13.sp, C.gym, FontWeight.SemiBold, Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable { pick(today) }.padding(4.dp))
+        T("Back to today", 13.sp, dayAccent(today), FontWeight.SemiBold, Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable { pick(today) }.padding(4.dp))
     }
 }
 

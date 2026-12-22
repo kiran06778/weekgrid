@@ -59,6 +59,7 @@ data class Settings(
     val waterRemindHours: Int = 2,
     val waterRemindStartHour: Int = 7,
     val waterRemindEndHour: Int = 22,
+    val motion: String = "full",
 )
 
 @Serializable

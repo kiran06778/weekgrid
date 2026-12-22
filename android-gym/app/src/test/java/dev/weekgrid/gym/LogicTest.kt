@@ -185,4 +185,49 @@ class LogicTest {
             nextWaterReminderAt(LocalDateTime.of(2026, 12, 1, 10, 15), intervalHours = 3),
         )
     }
+
+    @Test fun sceneCellsAndScoresHandleEmptyAndLoggedHistory() {
+        val today = LocalDate.of(2026, 12, 22) // Tuesday
+        val emptyCells = buildSceneCells(AppState(), today)
+        assertEquals(56, emptyCells.size)
+        assertTrue(emptyCells.all { it.score == -1f })
+
+        val mon = "2026-12-21"
+        val tue = "2026-12-22"
+        val wedFuture = "2026-12-23"
+        val w = Workout("push", "Push A", listOf(bench))
+        val st = AppState(
+            workouts = listOf(w),
+            schedule = mapOf("mon" to "push", "tue" to "push"),
+            logs = mapOf(
+                mon to DayLog(gym = mapOf("flat barbell bench" to List(4) { SetLog("40", "8") }), done = true),
+                tue to DayLog(water = listOf(WaterLog(1500, 1000L, WATER_REGULAR))),
+                wedFuture to DayLog(done = true),
+            ),
+            settings = Settings(waterGoal = 3000),
+        )
+        val cells = buildSceneCells(st, today)
+        assertEquals(1f, cells.first { it.date == mon }.score, 0.001f)
+        val tueScore = cells.first { it.date == tue }.score
+        assertTrue(tueScore in 0.2f..0.6f)
+        assertEquals(-1f, cells.first { it.date == wedFuture }.score, 0.001f)
+    }
+
+    @Test fun projectScenePointAndMotionNormalizerStayFiniteAndBackwardsCompatible() {
+        assertEquals(MOTION_FULL, normMotion(null))
+        assertEquals(MOTION_FULL, normMotion("unknown"))
+        assertEquals(MOTION_LITE, normMotion("LITE"))
+        assertEquals(MOTION_OFF, normMotion("off"))
+
+        val p = projectScenePoint(3f, 2f, 4f, width = 1080f, height = 2400f, yaw = -0.62f, pitch = 0.78f)
+        assertTrue(p.x.isFinite() && p.y.isFinite() && p.z.isFinite())
+
+        val extreme = projectScenePoint(0f, -50f, -50f, width = 1080f, height = 2400f, yaw = 1.2f, pitch = 1.4f)
+        assertTrue(extreme.x.isFinite() && extreme.y.isFinite() && extreme.z.isFinite())
+
+        val legacyJson = """{"workouts":[],"schedule":{},"logs":{"2026-12-01":{"done":true}},"settings":{"rest":90}}"""
+        val restored = json.decodeFromString(AppState.serializer(), legacyJson)
+        assertEquals(MOTION_FULL, restored.settings.motion)
+        assertTrue(restored.logs["2026-12-01"]!!.water.isEmpty())
+    }
 }

@@ -384,6 +384,10 @@ class Store(private val ctx: Context) {
         syncWaterReminder(ctx, state.settings)
     }
 
+    fun setMotion(level: String) = update {
+        it.copy(settings = it.settings.copy(motion = normMotion(level)))
+    }
+
     // ---- Backup ----
     fun export(): String = json.encodeToString(AppState.serializer(), state)
     fun import(text: String): Boolean {

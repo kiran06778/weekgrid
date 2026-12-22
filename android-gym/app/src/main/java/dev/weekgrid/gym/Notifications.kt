@@ -29,12 +29,12 @@ const val NOTIF_SESSION_LIVE = 1002
 const val NOTIF_TIMER_DONE = 1003
 const val NOTIF_WATER = 1004
 
-const val ACTION_WATER_REMINDER = "dev.weekgrid.gym.ACTION_WATER_REMINDER"
-const val ACTION_TIMER_DONE = "dev.weekgrid.gym.ACTION_TIMER_DONE"
-const val ACTION_LOG_WATER = "dev.weekgrid.gym.ACTION_LOG_WATER"
-const val ACTION_SKIP_REST = "dev.weekgrid.gym.ACTION_SKIP_REST"
-const val ACTION_ADD_REST = "dev.weekgrid.gym.ACTION_ADD_REST"
-const val ACTION_SKIP_WARMUP = "dev.weekgrid.gym.ACTION_SKIP_WARMUP"
+const val ACTION_WATER_REMINDER = "dev.weekgrid.gym.app.ACTION_WATER_REMINDER"
+const val ACTION_TIMER_DONE = "dev.weekgrid.gym.app.ACTION_TIMER_DONE"
+const val ACTION_LOG_WATER = "dev.weekgrid.gym.app.ACTION_LOG_WATER"
+const val ACTION_SKIP_REST = "dev.weekgrid.gym.app.ACTION_SKIP_REST"
+const val ACTION_ADD_REST = "dev.weekgrid.gym.app.ACTION_ADD_REST"
+const val ACTION_SKIP_WARMUP = "dev.weekgrid.gym.app.ACTION_SKIP_WARMUP"
 
 private const val EXTRA_TITLE = "title"
 private const val EXTRA_BODY = "body"

@@ -48,12 +48,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.weekgrid.gym.MOTION_OFF
 import dev.weekgrid.gym.REST_CHOICES
 import dev.weekgrid.gym.Store
 import dev.weekgrid.gym.cancelTimerDoneAlert
 import dev.weekgrid.gym.hms
 import dev.weekgrid.gym.iso
 import dev.weekgrid.gym.mmss
+import dev.weekgrid.gym.normMotion
 import dev.weekgrid.gym.progress
 import dev.weekgrid.gym.restFor
 import dev.weekgrid.gym.sessionStarted
@@ -314,6 +316,15 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                         style = stroke,
                     )
                     if (sweep > 0.5f) {
+                        if (normMotion(st.settings.motion) != MOTION_OFF) {
+                            drawArc(
+                                color = s.accent.copy(alpha = if (s.rang) 0.34f else 0.22f),
+                                startAngle = -90f,
+                                sweepAngle = sweep,
+                                useCenter = false,
+                                style = Stroke(width = 28.dp.toPx(), cap = StrokeCap.Round),
+                            )
+                        }
                         drawArc(
                             color = s.accent,
                             startAngle = -90f,
