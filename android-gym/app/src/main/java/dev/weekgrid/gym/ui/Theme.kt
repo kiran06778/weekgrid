@@ -117,14 +117,17 @@ fun Panel(
 
 @Composable
 fun Btn(
-    text: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = false, color: Color = C.gym,
+    text: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = false, color: Color = Color.Unspecified,
     enabled: Boolean = true, danger: Boolean = false, small: Boolean = false,
 ) {
+    val resolved = if (color == Color.Unspecified) C.gym else color
+    val tinted = !primary && enabled && !danger && color != Color.Unspecified
     val shape = RoundedCornerShape(if (small) 10.dp else 14.dp)
-    val bg = when { !enabled -> C.raise; primary -> color; else -> C.raise }
-    val fg = when { !enabled -> C.dim; primary -> Color.Black; danger -> C.coral; else -> C.text }
+    val bg = when { !enabled -> C.raise; primary -> resolved; tinted -> resolved.copy(alpha = 0.14f); else -> C.raise }
+    val fg = when { !enabled -> C.dim; primary -> Color.Black; danger -> C.coral; tinted -> resolved; else -> C.text }
+    val borderCol = when { primary && enabled -> bg; tinted -> resolved.copy(alpha = 0.45f); else -> C.line }
     Box(
-        modifier.clip(shape).background(bg).border(1.dp, if (primary && enabled) bg else C.line, shape)
+        modifier.clip(shape).background(bg).border(1.dp, borderCol, shape)
             .clickable(enabled = enabled, onClick = onClick).padding(horizontal = if (small) 12.dp else 18.dp, vertical = if (small) 8.dp else 14.dp),
         contentAlignment = Alignment.Center,
     ) { T(text, if (small) 13.sp else 15.sp, fg, FontWeight.Bold) }
@@ -178,8 +181,14 @@ private operator fun TextUnit.times(f: Float): TextUnit = (value * f).sp
 
 @Suppress("DEPRECATION")
 fun buzz(ctx: Context, ms: Long = 20, pattern: LongArray? = null) {
-    val v: Vibrator = if (Build.VERSION.SDK_INT >= 31) (ctx.getSystemService(VibratorManager::class.java)).defaultVibrator
-    else ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-    if (pattern != null) v.vibrate(VibrationEffect.createWaveform(pattern, -1))
-    else v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+    runCatching {
+        val v: Vibrator? = if (Build.VERSION.SDK_INT >= 31) {
+            (ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+        } else {
+            ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        if (v == null || !v.hasVibrator()) return
+        if (pattern != null) v.vibrate(VibrationEffect.createWaveform(pattern, -1))
+        else v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+    }
 }

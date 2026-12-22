@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +43,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.weekgrid.gym.REST_OVERRIDE
 import dev.weekgrid.gym.Store
 import dev.weekgrid.gym.dayKey
 import dev.weekgrid.gym.daySceneScore
@@ -49,18 +55,50 @@ import dev.weekgrid.gym.iso
 import dev.weekgrid.gym.mmss
 import dev.weekgrid.gym.progress
 import dev.weekgrid.gym.workoutFor
+import kotlinx.coroutines.delay
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 val FULL_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, d MMM")
 val SHORT_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE d MMM")
+private val HERO_DAY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE")
+private val HERO_FULL_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy")
+private val STRIP_DOW_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEEE")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
-    val today = LocalDate.now()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var today by remember { mutableStateOf(LocalDate.now()) }
     var selS by rememberSaveable { mutableStateOf(iso(today)) }
+
+    fun syncToday() {
+        val fresh = LocalDate.now()
+        if (fresh != today) {
+            if (selS == iso(today)) selS = iso(fresh)
+            today = fresh
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) syncToday()
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    LaunchedEffect(today) {
+        val nowDt = LocalDateTime.now()
+        val nextMidnight = today.plusDays(1).atStartOfDay()
+        val waitMs = Duration.between(nowDt, nextMidnight).toMillis().coerceAtLeast(1000L) + 500L
+        delay(waitMs)
+        syncToday()
+    }
+
     val sel = LocalDate.parse(selS)
     val st = store.state
     var cardio by remember { mutableStateOf(false) }
@@ -84,7 +122,7 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     T(
-                        sel.format(DateTimeFormatter.ofPattern("EEEE")),
+                        sel.format(HERO_DAY_FMT),
                         36.sp,
                         color = accent,
                         weight = FontWeight.ExtraBold,
@@ -106,7 +144,7 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
                         }
                     }
                 }
-                T(sel.format(DateTimeFormatter.ofPattern("d MMMM yyyy")), 14.sp, C.muted, FontWeight.Medium)
+                T(sel.format(HERO_FULL_FMT), 14.sp, C.muted, FontWeight.Medium)
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -115,9 +153,10 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
 
         AnimatedContent(sel, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) }, label = "day") { d ->
             val dAccent = dayAccent(d)
+            val dIso = iso(d)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val w = workoutFor(st, d)
-                val log = st.logs[iso(d)]
+                val log = st.logs[dIso]
                 val exs = exercisesFor(st, d)
                 val p = progress(st, d)
                 if (w == null && exs.isEmpty() || picking) {
@@ -126,8 +165,12 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
                         T(if (picking) "Only changes this day." else "Nothing planned. Recover, or train anyway.", 14.sp, C.muted)
                         Spacer(Modifier.height(14.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            st.workouts.forEach { wk -> Chip(wk.name, w?.id == wk.id, { store.pickWorkout(iso(d), wk.id); picking = false }) }
-                            if (picking && st.schedule[dayKey(d)] == null) Chip("Rest", w == null, { store.pickWorkout(iso(d), null); picking = false }, color = C.muted)
+                            st.workouts.forEach { wk ->
+                                Chip(wk.name, w?.id == wk.id, { store.pickWorkout(dIso, wk.id); picking = false })
+                            }
+                            if (picking) {
+                                Chip("Rest", w == null, { store.pickWorkout(dIso, REST_OVERRIDE); picking = false }, color = C.muted)
+                            }
                         }
                         if (picking) { Spacer(Modifier.height(10.dp)); Btn("Cancel", { picking = false }, small = true) }
                     }
@@ -167,7 +210,7 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
                 }
                 WaterCard(store, d)
                 CardioCard(store, d) {
-                    if (store.cardioRun?.running == true) store.openDial("cardio") else cardio = true
+                    if (store.cardioRun?.let { it.date == dIso && it.running } == true) store.openDial("cardio") else cardio = true
                 }
                 if (d.isAfter(today)) T("Logging works on any day, including ahead.", 12.sp, C.dim, modifier = Modifier.padding(start = 4.dp))
                 Spacer(Modifier.height(20.dp))
@@ -247,7 +290,7 @@ fun WeekStrip(store: Store, sel: LocalDate, today: LocalDate, pick: (LocalDate) 
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        T(d.format(DateTimeFormatter.ofPattern("EEEEE")), 11.sp, if (isSel) dc else C.muted, FontWeight.Bold)
+                        T(d.format(STRIP_DOW_FMT), 11.sp, if (isSel) dc else C.muted, FontWeight.Bold)
                         T(d.dayOfMonth.toString(), 16.sp, if (isSel) C.text else C.text.copy(alpha = 0.85f), FontWeight.ExtraBold)
                         Box(Modifier.size(5.dp).clip(CircleShape).background(dot ?: Color.Transparent))
                     }

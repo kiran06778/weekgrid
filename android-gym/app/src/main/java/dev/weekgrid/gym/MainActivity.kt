@@ -29,8 +29,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,7 +72,7 @@ class MainActivity : ComponentActivity() {
     private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && App.isReady()) {
             syncGymNotifications(applicationContext, App.store)
-            syncWaterReminder(applicationContext, App.store.state.settings)
+            syncWaterReminder(applicationContext, App.store.state.settings, forceReschedule = false)
         }
     }
 
@@ -77,12 +80,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(C.bg.toArgb()), SystemBarStyle.dark(C.bg.toArgb()))
         createNotificationChannels(applicationContext)
-        if (!App.isReady()) App.store = Store(applicationContext)
+        val alreadyReady = App.isReady()
+        if (!alreadyReady) {
+            App.store = Store(applicationContext)
+        } else {
+            syncGymNotifications(applicationContext, App.store)
+            syncWaterReminder(applicationContext, App.store.state.settings, forceReschedule = false)
+        }
         if (Build.VERSION.SDK_INT >= 33 && !canPostNotifications(applicationContext)) {
             runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
         }
-        syncGymNotifications(applicationContext, App.store)
-        syncWaterReminder(applicationContext, App.store.state.settings)
         setContent { GymTheme { Root(App.store) } }
     }
 
@@ -97,7 +104,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         App.foreground = false
+        if (App.isReady()) App.store.flush()
         super.onPause()
+    }
+
+    override fun onStop() {
+        if (App.isReady()) App.store.flush()
+        super.onStop()
     }
 }
 
@@ -106,14 +119,19 @@ fun Root(store: Store) {
     val stack = remember { mutableStateListOf<Screen>(Screen.Today) }
     val top = stack.last()
     val tabs = listOf(Screen.Today to "Today", Screen.History to "History", Screen.Settings to "Settings")
+    var pendingOpenKey by remember { mutableStateOf<String?>(null) }
+
     fun go(s: Screen) { stack.add(s) }
     fun back() {
+        if (store.dialOpen) {
+            store.hideDial()
+            return
+        }
         if (stack.size > 1) {
-            if (stack.last() is Screen.Log && store.dialKind != "cardio") store.hideDial()
             stack.removeAt(stack.lastIndex)
         }
     }
-    BackHandler(enabled = stack.size > 1) { back() }
+    BackHandler(enabled = stack.size > 1 && !store.dialOpen) { back() }
 
     Box(Modifier.fillMaxSize().background(C.bg)) {
         SceneBackground(
@@ -141,7 +159,13 @@ fun Root(store: Store) {
                             Screen.Today -> TodayScreen(store) { go(Screen.Log(it)) }
                             Screen.History -> HistoryScreen(store) { go(Screen.Log(it)) }
                             Screen.Settings -> SettingsScreen(store) { go(Screen.Edit(it)) }
-                            is Screen.Log -> WorkoutScreen(store, s.date, ::back)
+                            is Screen.Log -> WorkoutScreen(
+                                store = store,
+                                d = s.date,
+                                back = ::back,
+                                pendingOpenKey = pendingOpenKey,
+                                onConsumeOpenKey = { pendingOpenKey = null },
+                            )
                             is Screen.Edit -> WorkoutEditor(store, s.id, ::back)
                         }
                     }
@@ -180,7 +204,11 @@ fun Root(store: Store) {
                     }
                 }
             }
-            TimerRingOverlay(store, activeDate = (top as? Screen.Log)?.date ?: LocalDate.now())
         }
+        TimerRingOverlay(
+            store = store,
+            activeDate = (top as? Screen.Log)?.date ?: LocalDate.now(),
+            onHoldTransition = { nextKey -> pendingOpenKey = nextKey },
+        )
     }
 }

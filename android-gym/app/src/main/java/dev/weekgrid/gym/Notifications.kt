@@ -28,6 +28,8 @@ const val NOTIF_TIMER_LIVE = 1001
 const val NOTIF_SESSION_LIVE = 1002
 const val NOTIF_TIMER_DONE = 1003
 const val NOTIF_WATER = 1004
+const val NOTIF_CARDIO_LIVE = 1005
+const val NOTIF_CARDIO_DONE = 1006
 
 const val ACTION_WATER_REMINDER = "dev.weekgrid.gym.app.ACTION_WATER_REMINDER"
 const val ACTION_TIMER_DONE = "dev.weekgrid.gym.app.ACTION_TIMER_DONE"
@@ -36,15 +38,20 @@ const val ACTION_SKIP_REST = "dev.weekgrid.gym.app.ACTION_SKIP_REST"
 const val ACTION_ADD_REST = "dev.weekgrid.gym.app.ACTION_ADD_REST"
 const val ACTION_SKIP_WARMUP = "dev.weekgrid.gym.app.ACTION_SKIP_WARMUP"
 
+private const val PREFS_ALARMS = "weekgrid_alarms"
+private const val KEY_NEXT_WATER_MS = "next_water_ms"
+
 private const val EXTRA_TITLE = "title"
 private const val EXTRA_BODY = "body"
 private const val EXTRA_ML = "ml"
 private const val EXTRA_TYPE = "type"
 private const val EXTRA_DATE = "date"
+private const val EXTRA_TIMER_KIND = "timer_kind"
 
 private const val REQ_OPEN_APP = 10
 private const val REQ_TIMER_DONE = 20
 private const val REQ_WATER_REMINDER = 21
+private const val REQ_CARDIO_DONE = 22
 private const val REQ_LOG_WATER_REMIND = 30
 private const val REQ_LOG_WATER_SESSION = 31
 private const val REQ_SKIP_REST = 40
@@ -124,29 +131,37 @@ private fun cancelAlarm(ctx: Context, pi: PendingIntent) {
     }
 }
 
-private fun timerDonePi(ctx: Context, title: String = "", body: String = ""): PendingIntent {
+private fun timerDonePi(ctx: Context, kind: String, title: String = "", body: String = ""): PendingIntent {
+    val req = if (kind == "cardio") REQ_CARDIO_DONE else REQ_TIMER_DONE
     val i = Intent(ctx, NotificationActionReceiver::class.java).apply {
         action = ACTION_TIMER_DONE
+        putExtra(EXTRA_TIMER_KIND, kind)
         putExtra(EXTRA_TITLE, title)
         putExtra(EXTRA_BODY, body)
     }
-    return PendingIntent.getBroadcast(ctx, REQ_TIMER_DONE, i, PI_FLAGS)
+    return PendingIntent.getBroadcast(ctx, req, i, PI_FLAGS)
 }
 
-private fun scheduleTimerDoneAlarm(ctx: Context, triggerAtMs: Long, title: String, body: String) {
-    scheduleAlarm(ctx, triggerAtMs, timerDonePi(ctx, title, body))
+private fun scheduleTimerDoneAlarm(ctx: Context, kind: String, triggerAtMs: Long, title: String, body: String) {
+    scheduleAlarm(ctx, triggerAtMs, timerDonePi(ctx, kind, title, body))
 }
 
-private fun cancelTimerDoneAlarm(ctx: Context) {
-    cancelAlarm(ctx, timerDonePi(ctx))
+private fun cancelTimerDoneAlarm(ctx: Context, kind: String) {
+    cancelAlarm(ctx, timerDonePi(ctx, kind))
 }
 
-fun cancelTimerDoneAlert(ctx: Context) {
-    cancelNotification(ctx, NOTIF_TIMER_DONE)
-    cancelTimerDoneAlarm(ctx)
+fun cancelTimerDoneAlert(ctx: Context, kind: String = "all") {
+    if (kind == "all" || kind == "workout") {
+        cancelNotification(ctx, NOTIF_TIMER_DONE)
+        cancelTimerDoneAlarm(ctx, "workout")
+    }
+    if (kind == "all" || kind == "cardio") {
+        cancelNotification(ctx, NOTIF_CARDIO_DONE)
+        cancelTimerDoneAlarm(ctx, "cardio")
+    }
 }
 
-fun postTimerDoneAlert(ctx: Context, title: String, body: String) {
+fun postTimerDoneAlert(ctx: Context, title: String, body: String, notifId: Int = NOTIF_TIMER_DONE) {
     createNotificationChannels(ctx)
     val notif = NotificationCompat.Builder(ctx, CH_TIMER_DONE)
         .setSmallIcon(R.drawable.ic_notif_gym)
@@ -158,12 +173,12 @@ fun postTimerDoneAlert(ctx: Context, title: String, body: String) {
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setCategory(NotificationCompat.CATEGORY_ALARM)
         .build()
-    notifySafe(ctx, NOTIF_TIMER_DONE, notif)
+    notifySafe(ctx, notifId, notif)
 }
 
 /**
- * Synchronizes ongoing live notifications for both the active gym timer (timed set / warmup / rest / cardio)
- * and the active workout session clock, plus schedules/cancels the background timer-completion alarm.
+ * Synchronizes ongoing live notifications for workout interval timers (timed set / warmup / rest),
+ * independent cardio timers, and the active workout session clock, plus schedules/cancels their completion alarms.
  */
 fun syncGymNotifications(ctx: Context, store: Store) {
     createNotificationChannels(ctx)
@@ -171,7 +186,7 @@ fun syncGymNotifications(ctx: Context, store: Store) {
     val st = store.state
     val openApp = openAppIntent(ctx)
 
-    // 1. Active countdown/cardio timer notification
+    // 1A. Workout interval timer notification (timed set / warmup / rest)
     val h = store.holdRun
     if (h != null) {
         val b = baseLiveBuilder(ctx, openApp)
@@ -181,13 +196,13 @@ fun syncGymNotifications(ctx: Context, store: Store) {
                 .setUsesChronometer(true)
                 .setChronometerCountDown(true)
                 .setWhen(h.end)
-            scheduleTimerDoneAlarm(ctx, h.end, "Timed set done!", "${h.name} complete")
+            scheduleTimerDoneAlarm(ctx, "workout", h.end, "Timed set done!", "${h.name} complete")
         } else {
             val left = ((h.leftMs + 999) / 1000).coerceAtLeast(0L)
             b.setContentText("Paused · ${mmss(left)} left")
                 .setUsesChronometer(false)
                 .setShowWhen(false)
-            cancelTimerDoneAlarm(ctx)
+            cancelTimerDoneAlarm(ctx, "workout")
         }
         notifySafe(ctx, NOTIF_TIMER_LIVE, b.build())
     } else if (store.warmEnd > now) {
@@ -198,7 +213,7 @@ fun syncGymNotifications(ctx: Context, store: Store) {
             .setChronometerCountDown(true)
             .setWhen(store.warmEnd)
             .addAction(0, "Skip", receiverPi(ctx, ACTION_SKIP_WARMUP, REQ_SKIP_WARMUP))
-        scheduleTimerDoneAlarm(ctx, store.warmEnd, "Warmup done!", "Hit your first set")
+        scheduleTimerDoneAlarm(ctx, "workout", store.warmEnd, "Warmup done!", "Hit your first set")
         notifySafe(ctx, NOTIF_TIMER_LIVE, b.build())
     } else if (store.restEnd > now) {
         val title = if (store.restLabel.isNotBlank()) "Rest · ${store.restLabel}" else "Rest timer"
@@ -211,45 +226,51 @@ fun syncGymNotifications(ctx: Context, store: Store) {
             .setWhen(store.restEnd)
             .addAction(0, "+15s", receiverPi(ctx, ACTION_ADD_REST, REQ_ADD_REST))
             .addAction(0, "Skip", receiverPi(ctx, ACTION_SKIP_REST, REQ_SKIP_REST))
-        scheduleTimerDoneAlarm(ctx, store.restEnd, "Rest done!", "Next set · ${store.restLabel.ifBlank { "Go!" }}")
+        scheduleTimerDoneAlarm(ctx, "workout", store.restEnd, "Rest done!", "Next set · ${store.restLabel.ifBlank { "Go!" }}")
         notifySafe(ctx, NOTIF_TIMER_LIVE, b.build())
-    } else if (store.cardioRun != null && (store.cardioRun!!.running || store.cardioRun!!.acc > 0)) {
-        val r = store.cardioRun!!
-        val m = st.machines.find { it.id == r.machine }
+    } else {
+        cancelNotification(ctx, NOTIF_TIMER_LIVE)
+        cancelTimerDoneAlarm(ctx, "workout")
+    }
+
+    // 1B. Independent cardio timer notification & alarm (never clobbered by rest/warmup)
+    val cRun = store.cardioRun
+    if (cRun != null && (cRun.running || cRun.acc > 0)) {
+        val m = st.machines.find { it.id == cRun.machine }
         val name = m?.name ?: "Cardio"
         val down = m?.mode == "down"
         val b = baseLiveBuilder(ctx, openApp)
             .setContentTitle("Cardio · $name")
-        if (r.running) {
-            val goalEnd = r.startedAt + (r.goal * 1000L - r.acc)
+        if (cRun.running) {
+            val goalEnd = cRun.startedAt + (cRun.goal * 1000L - cRun.acc)
             if (down && goalEnd > now) {
-                b.setContentText("Counting down · ${mmss(r.goal.toLong())}")
+                b.setContentText("Counting down · ${mmss(cRun.goal.toLong())}")
                     .setUsesChronometer(true)
                     .setChronometerCountDown(true)
                     .setWhen(goalEnd)
             } else {
-                b.setContentText("Goal ${mmss(r.goal.toLong())}")
+                b.setContentText("Goal ${mmss(cRun.goal.toLong())}")
                     .setUsesChronometer(true)
                     .setChronometerCountDown(false)
-                    .setWhen(r.startedAt - r.acc)
+                    .setWhen(cRun.startedAt - cRun.acc)
             }
-            if (!r.rang && goalEnd > now) {
-                scheduleTimerDoneAlarm(ctx, goalEnd, "Cardio goal reached!", "$name · ${mmss(r.goal.toLong())}")
+            if (!cRun.rang && goalEnd > now) {
+                scheduleTimerDoneAlarm(ctx, "cardio", goalEnd, "Cardio goal reached!", "$name · ${mmss(cRun.goal.toLong())}")
             } else {
-                cancelTimerDoneAlarm(ctx)
+                cancelTimerDoneAlarm(ctx, "cardio")
             }
         } else {
-            val elapsed = (r.acc / 1000L).coerceAtLeast(0L)
-            val shown = if (down) (r.goal - elapsed).coerceAtLeast(0L) else elapsed
+            val elapsed = (cRun.acc / 1000L).coerceAtLeast(0L)
+            val shown = if (down) (cRun.goal - elapsed).coerceAtLeast(0L) else elapsed
             b.setContentText("Paused · ${mmss(shown)}")
                 .setUsesChronometer(false)
                 .setShowWhen(false)
-            cancelTimerDoneAlarm(ctx)
+            cancelTimerDoneAlarm(ctx, "cardio")
         }
-        notifySafe(ctx, NOTIF_TIMER_LIVE, b.build())
+        notifySafe(ctx, NOTIF_CARDIO_LIVE, b.build())
     } else {
-        cancelNotification(ctx, NOTIF_TIMER_LIVE)
-        cancelTimerDoneAlarm(ctx)
+        cancelNotification(ctx, NOTIF_CARDIO_LIVE)
+        cancelTimerDoneAlarm(ctx, "cardio")
     }
 
     // 2. Active workout session notification
@@ -287,20 +308,39 @@ fun syncGymNotifications(ctx: Context, store: Store) {
 private fun waterReminderPi(ctx: Context): PendingIntent =
     receiverPi(ctx, ACTION_WATER_REMINDER, REQ_WATER_REMINDER)
 
-fun syncWaterReminder(ctx: Context, settings: Settings, now: LocalDateTime = LocalDateTime.now()) {
+/**
+ * Schedules the recurring water reminder. When forceReschedule is false (normal app launch/resume),
+ * preserves any already-scheduled future reminder time so opening the app doesn't push reminders back.
+ */
+fun syncWaterReminder(
+    ctx: Context,
+    settings: Settings,
+    forceReschedule: Boolean = false,
+    now: LocalDateTime = LocalDateTime.now(),
+) {
     createNotificationChannels(ctx)
     val pi = waterReminderPi(ctx)
+    val prefs = runCatching { ctx.getSharedPreferences(PREFS_ALARMS, Context.MODE_PRIVATE) }.getOrNull()
     if (!settings.waterRemind) {
+        runCatching { prefs?.edit()?.remove(KEY_NEXT_WATER_MS)?.apply() }
         cancelAlarm(ctx, pi)
         return
     }
-    val next = nextWaterReminderAt(
-        now = now,
-        intervalHours = settings.waterRemindHours,
-        startHour = settings.waterRemindStartHour,
-        endHour = settings.waterRemindEndHour,
-    )
-    val triggerMs = next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val nowMs = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val savedMs = runCatching { prefs?.getLong(KEY_NEXT_WATER_MS, 0L) ?: 0L }.getOrDefault(0L)
+    val triggerMs = if (!forceReschedule && savedMs > nowMs) {
+        savedMs
+    } else {
+        val next = nextWaterReminderAt(
+            now = now,
+            intervalHours = settings.waterRemindHours,
+            startHour = settings.waterRemindStartHour,
+            endHour = settings.waterRemindEndHour,
+        )
+        next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli().also { ms ->
+            runCatching { prefs?.edit()?.putLong(KEY_NEXT_WATER_MS, ms)?.apply() }
+        }
+    }
     scheduleAlarm(ctx, triggerMs, pi)
 }
 
@@ -339,51 +379,69 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val appCtx = context.applicationContext ?: context
         when (intent.action) {
             ACTION_WATER_REMINDER -> {
-                val st = if (App.isReady()) App.store.state else readSavedAppState(appCtx)
-                val settings = st?.settings ?: Settings()
+                val store = ensureStore(appCtx)
+                val settings = store.state.settings
                 if (settings.waterRemind) {
-                    postWaterReminderNow(appCtx, settings, st)
-                    syncWaterReminder(appCtx, settings)
+                    postWaterReminderNow(appCtx, settings, store.state)
+                    syncWaterReminder(appCtx, settings, forceReschedule = true)
                 }
             }
             ACTION_LOG_WATER -> {
                 val ml = intent.getIntExtra(EXTRA_ML, 400)
                 val type = intent.getStringExtra(EXTRA_TYPE) ?: WATER_REGULAR
                 val date = intent.getStringExtra(EXTRA_DATE) ?: iso(LocalDate.now())
-                if (App.isReady()) {
-                    App.store.addWater(date, ml, type)
-                } else {
-                    appendWaterOffline(appCtx, date, ml, type)
-                }
+                val store = ensureStore(appCtx)
+                store.addWater(date, ml, type)
+                store.flush()
                 cancelNotification(appCtx, NOTIF_WATER)
             }
             ACTION_SKIP_REST -> {
-                if (App.isReady()) App.store.stopRest()
-                else {
-                    cancelNotification(appCtx, NOTIF_TIMER_LIVE)
-                    cancelTimerDoneAlarm(appCtx)
-                }
+                val store = ensureStore(appCtx)
+                store.stopRest()
+                store.flush()
             }
             ACTION_ADD_REST -> {
-                if (App.isReady()) App.store.addRest(15)
+                val store = ensureStore(appCtx)
+                store.addRest(15)
+                store.flush()
             }
             ACTION_SKIP_WARMUP -> {
-                if (App.isReady()) App.store.stopWarmup()
-                else {
-                    cancelNotification(appCtx, NOTIF_TIMER_LIVE)
-                    cancelTimerDoneAlarm(appCtx)
-                }
+                val store = ensureStore(appCtx)
+                store.stopWarmup()
+                store.flush()
             }
             ACTION_TIMER_DONE -> {
                 if (!App.foreground) {
+                    val store = ensureStore(appCtx)
+                    val kind = intent.getStringExtra(EXTRA_TIMER_KIND) ?: "workout"
                     val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
                     val body = intent.getStringExtra(EXTRA_BODY).orEmpty()
-                    postTimerDoneAlert(appCtx, title, body)
-                    cancelNotification(appCtx, NOTIF_TIMER_LIVE)
+                    val now = System.currentTimeMillis()
+                    if (kind == "cardio") {
+                        val cRun = store.cardioRun
+                        if (cRun != null && cRun.running) {
+                            val m = store.state.machines.find { it.id == cRun.machine }
+                            if (m?.mode == "down") {
+                                store.saveCardio(cRun.date, m, cRun.goal, cRun.goal)
+                                store.setRun(null)
+                            } else {
+                                store.setRun(cRun.copy(rang = true))
+                            }
+                        }
+                        postTimerDoneAlert(appCtx, title, body, NOTIF_CARDIO_DONE)
+                    } else {
+                        if (store.warmEnd in 1..now) store.stopWarmup()
+                        val h = store.holdRun
+                        if (h != null && h.running && now >= h.end) store.finishHold(h.total, now = now)
+                        if (store.restEnd in 1..now) store.stopRest()
+                        postTimerDoneAlert(appCtx, title, body, NOTIF_TIMER_DONE)
+                    }
+                    store.flush()
                     runCatching { buzz(appCtx, pattern = longArrayOf(0, 250, 120, 250)) }
-                    val soundOn = if (App.isReady()) App.store.state.settings.sound
-                    else readSavedAppState(appCtx)?.settings?.sound ?: true
-                    if (soundOn) runCatching { playTimerBeep(appCtx) }
+                    if (store.state.settings.sound) {
+                        val pending = runCatching { goAsync() }.getOrNull()
+                        playTimerBeep(appCtx) { runCatching { pending?.finish() } }
+                    }
                 }
             }
         }
@@ -396,8 +454,9 @@ class BootReceiver : BroadcastReceiver() {
         if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             val appCtx = context.applicationContext ?: context
             createNotificationChannels(appCtx)
-            val settings = readSavedAppState(appCtx)?.settings ?: Settings()
-            syncWaterReminder(appCtx, settings)
+            val store = ensureStore(appCtx)
+            syncGymNotifications(appCtx, store)
+            syncWaterReminder(appCtx, store.state.settings, forceReschedule = false)
         }
     }
 }

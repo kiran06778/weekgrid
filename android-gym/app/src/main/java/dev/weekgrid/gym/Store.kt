@@ -33,13 +33,16 @@ private data class Saved(
     val restSub: String = "",
     val holdRun: HoldRun? = null,
     val restDate: String = "",
+    val warmEnd: Long = 0,
+    val warmLen: Int = WARMUP_SECS,
 )
 
-/** All app state lives here. Every change is saved to a file on the phone shortly after. */
+/** All app state lives here. Every change is saved to a file on the phone shortly after, or immediately on flush(). */
 class Store(private val ctx: Context) {
     var state by mutableStateOf(AppState())
         private set
     var cardioRun by mutableStateOf<CardioRun?>(null)
+        private set
     var restEnd by mutableStateOf(0L)     // epoch ms when the rest timer finishes; 0 = off
         private set
     var restLen by mutableStateOf(0)
@@ -51,7 +54,7 @@ class Store(private val ctx: Context) {
     var restDate by mutableStateOf("")
         private set
 
-    // Warmup timer (5 min on explicit Start session, never logged to DayLog)
+    // Warmup timer (5 min on explicit Start session, persisted across background process kills)
     var warmEnd by mutableStateOf(0L)
         private set
     var warmLen by mutableStateOf(WARMUP_SECS)
@@ -73,6 +76,7 @@ class Store(private val ctx: Context) {
 
     init {
         val saved = runCatching { json.decodeFromString<Saved>(file.readText()) }.getOrNull()
+        val now = System.currentTimeMillis()
         if (saved != null) {
             state = saved.state
             cardioRun = saved.cardioRun
@@ -82,8 +86,10 @@ class Store(private val ctx: Context) {
             restSub = saved.restSub
             restDate = saved.restDate
             holdRun = saved.holdRun
-            val active = activeDialKind()
-            if (active.isNotEmpty() && (holdRun != null || restEnd > System.currentTimeMillis() || cardioRun?.running == true)) {
+            warmEnd = saved.warmEnd
+            warmLen = saved.warmLen.takeIf { it > 0 } ?: WARMUP_SECS
+            val active = activeDialKind(now)
+            if (active.isNotEmpty() && (holdRun != null || warmEnd > now || restEnd > now || cardioRun?.running == true)) {
                 dialKind = active
                 dialOpen = true
             }
@@ -91,7 +97,7 @@ class Store(private val ctx: Context) {
             state = seedState()
         }
         syncGymNotifications(ctx, this)
-        syncWaterReminder(ctx, state.settings)
+        syncWaterReminder(ctx, state.settings, forceReschedule = false)
     }
 
     fun seedState(): AppState {
@@ -100,18 +106,51 @@ class Store(private val ctx: Context) {
         return AppState(workouts = seed.workouts, schedule = seed.schedule, machines = seed.cardio?.machines ?: emptyList(), cardioPlan = seed.cardio?.plan ?: emptyMap())
     }
 
+    private fun currentSnapshot(): Saved = Saved(
+        state = state,
+        cardioRun = cardioRun,
+        restEnd = restEnd,
+        restLen = restLen,
+        restLabel = restLabel,
+        restSub = restSub,
+        holdRun = holdRun,
+        restDate = restDate,
+        warmEnd = warmEnd,
+        warmLen = warmLen,
+    )
+
+    private fun writeSnapshot(snap: Saved) {
+        runCatching {
+            val encoded = json.encodeToString(Saved.serializer(), snap)
+            val tmp = File(file.path + ".tmp")
+            tmp.writeText(encoded)
+            if (!tmp.renameTo(file)) {
+                file.writeText(encoded)
+                tmp.delete()
+            }
+        }
+    }
+
     private fun persist() {
         pending?.cancel()
-        val snap = Saved(state, cardioRun, restEnd, restLen, restLabel, restSub, holdRun, restDate)
+        val snap = currentSnapshot()
         pending = scope.launch {
             delay(250)
-            val tmp = File(file.path + ".tmp")
-            tmp.writeText(json.encodeToString(Saved.serializer(), snap))
-            tmp.renameTo(file)
+            writeSnapshot(snap)
+        }
+    }
+
+    /** Immediately writes any pending debounced state to disk (called on pause/stop & broadcast actions). */
+    fun flush() {
+        if (pending?.isActive == true) {
+            pending?.cancel()
+            pending = null
+            writeSnapshot(currentSnapshot())
         }
     }
 
     fun update(f: (AppState) -> AppState) { state = f(state); persist() }
+
     fun setRun(r: CardioRun?) {
         cardioRun = r
         if (r == null && dialKind == "cardio") dialOpen = false
@@ -140,7 +179,15 @@ class Store(private val ctx: Context) {
     // ---- Day log helpers ----
     private fun AppState.withLog(date: String, f: (DayLog) -> DayLog) = copy(logs = logs + (date to f(logs[date] ?: DayLog())))
 
-    fun writeSet(date: String, key: String, j: Int, kg: String? = null, reps: String? = null, now: Long = System.currentTimeMillis()) {
+    fun writeSet(
+        date: String,
+        key: String,
+        j: Int,
+        kg: String? = null,
+        reps: String? = null,
+        now: Long = System.currentTimeMillis(),
+        sync: Boolean = true,
+    ) {
         update { st ->
             st.withLog(date) { log ->
                 val arr = (log.gym[key] ?: emptyList()).toMutableList()
@@ -152,7 +199,7 @@ class Store(private val ctx: Context) {
                 log.copy(gym = log.gym + (key to arr), start = log.start ?: if (reps?.isNotBlank() == true) now else null)
             }
         }
-        syncGymNotifications(ctx, this)
+        if (sync) syncGymNotifications(ctx, this)
     }
 
     fun clearSet(date: String, key: String, j: Int) = update { st ->
@@ -184,10 +231,23 @@ class Store(private val ctx: Context) {
     fun addExtra(date: String, ex: Exercise) = update { st -> st.withLog(date) { it.copy(extra = it.extra + ex) } }
 
     fun removeExtra(date: String, key: String) = update { st ->
-        st.withLog(date) { log -> log.copy(extra = log.extra.filter { exKey(it.name) != key }, gym = log.gym - key) }
+        st.withLog(date) { log ->
+            log.copy(
+                extra = log.extra.filter { exLogKey(it) != key && exKey(it.name) != key },
+                gym = log.gym - key,
+            )
+        }
     }
 
-    fun pickWorkout(date: String, id: String?) = update { st -> st.withLog(date) { it.copy(workoutId = id) } }
+    fun pickWorkout(date: String, id: String?) = update { st ->
+        val scheduled = runCatching { st.schedule[dayKey(LocalDate.parse(date))] }.getOrNull()
+        val storedId = when {
+            id == null || id == REST_OVERRIDE -> if (scheduled != null) REST_OVERRIDE else null
+            id == scheduled -> null
+            else -> id
+        }
+        st.withLog(date) { it.copy(workoutId = storedId) }
+    }
 
     fun finish(date: String) {
         update { st -> st.withLog(date) { it.copy(done = true, end = it.end ?: System.currentTimeMillis()) } }
@@ -214,13 +274,14 @@ class Store(private val ctx: Context) {
         st.withLog(date) { it.copy(cardio = CardioLog(machine.id, machine.name, goal, secs, cardioStatus(secs, goal))) }
     }
 
-    // ---- Session start + 5-min warmup (warmup is never logged) ----
+    // ---- Session start + 5-min warmup ----
     fun startSessionWithWarmup(date: String, now: Long = System.currentTimeMillis()) {
         update { st -> st.withLog(date) { it.copy(start = it.start ?: now, end = null) } }
         warmLen = WARMUP_SECS
         warmEnd = now + WARMUP_SECS * 1000L
         dialKind = "warm"
         dialOpen = true
+        persist()
         syncGymNotifications(ctx, this)
     }
 
@@ -235,27 +296,34 @@ class Store(private val ctx: Context) {
         }
         dialKind = "warm"
         dialOpen = true
+        persist()
         syncGymNotifications(ctx, this)
     }
 
-    fun stopWarmup() {
+    fun stopWarmup(sync: Boolean = true) {
         warmEnd = 0L
         if (dialKind == "warm") dialOpen = false
-        syncGymNotifications(ctx, this)
+        persist()
+        if (sync) syncGymNotifications(ctx, this)
     }
 
     // ---- Timed exercise set ----
     fun startHold(
-        date: String, key: String, j: Int, name: String, sub: String,
-        secs: Int, kg: String = "", restSecs: Int = state.settings.rest,
+        date: String,
+        key: String,
+        j: Int,
+        name: String,
+        sub: String,
+        secs: Int,
+        kg: String = "",
         now: Long = System.currentTimeMillis(),
     ) {
         val dur = secs.coerceAtLeast(5)
-        stopRest()
-        stopWarmup()
+        stopRest(sync = false)
+        stopWarmup(sync = false)
         holdRun = HoldRun(
             date = date, key = key, j = j, name = name, sub = sub, kg = kg,
-            total = dur, end = now + dur * 1000L, leftMs = dur * 1000L, running = true, restSecs = restSecs,
+            total = dur, end = now + dur * 1000L, leftMs = dur * 1000L, running = true,
         )
         dialKind = "hold"
         dialOpen = true
@@ -287,17 +355,17 @@ class Store(private val ctx: Context) {
         val elapsedSecs = h.total - ((leftMs + 999) / 1000).toInt()
         val doneSecs = (secsOverride ?: if (elapsedSecs > 0) elapsedSecs else h.total).coerceAtLeast(1)
         holdRun = null
-        writeSet(h.date, h.key, h.j, kg = h.kg.ifBlank { null }, reps = doneSecs.toString(), now = now)
+        writeSet(h.date, h.key, h.j, kg = h.kg.ifBlank { null }, reps = doneSecs.toString(), now = now, sync = false)
         val exs = exercisesFor(state, LocalDate.parse(h.date))
         val nxt = activeExercise(state, h.date, exs, h.key)
         startRest(restFor(state, h.date), nxt.name, nxt.sub, date = h.date, now = now)
-        syncGymNotifications(ctx, this)
         return nxt
     }
 
     // ---- Rest timer ----
     fun startRest(secs: Int, label: String = restLabel, sub: String = restSub, date: String = restDate, now: Long = System.currentTimeMillis()) {
         if (warmEnd > 0) warmEnd = 0L
+        if (holdRun != null) holdRun = null
         restLen = secs
         restEnd = now + secs * 1000L
         if (label.isNotBlank()) { restLabel = label; restSub = sub }
@@ -308,10 +376,10 @@ class Store(private val ctx: Context) {
         syncGymNotifications(ctx, this)
     }
 
-    fun setSessionRest(date: String, secs: Int) {
+    fun setSessionRest(date: String, secs: Int, restartIfStopped: Boolean = false) {
         val targetDate = date.ifBlank { restDate }
         if (targetDate.isNotBlank()) update { st -> st.withLog(targetDate) { it.copy(rest = secs) } }
-        if (restEnd > System.currentTimeMillis()) startRest(secs, date = targetDate)
+        if (restEnd > System.currentTimeMillis() || restartIfStopped) startRest(secs, date = targetDate)
     }
 
     fun addRest(secs: Int) {
@@ -329,11 +397,11 @@ class Store(private val ctx: Context) {
         }
     }
 
-    fun stopRest() {
+    fun stopRest(sync: Boolean = true) {
         restEnd = 0L
         if (dialKind == "rest") dialOpen = false
         persist()
-        syncGymNotifications(ctx, this)
+        if (sync) syncGymNotifications(ctx, this)
     }
 
     // ---- Water intake ----
@@ -381,7 +449,7 @@ class Store(private val ctx: Context) {
                 )
             )
         }
-        syncWaterReminder(ctx, state.settings)
+        syncWaterReminder(ctx, state.settings, forceReschedule = true)
     }
 
     fun setMotion(level: String) = update {
@@ -393,28 +461,31 @@ class Store(private val ctx: Context) {
     fun import(text: String): Boolean {
         val st = runCatching { json.decodeFromString<AppState>(text) }.getOrNull() ?: return false
         if (st.workouts.isEmpty() && st.logs.isEmpty()) return false
+        cardioRun = null
+        holdRun = null
+        restEnd = 0L
+        restLen = 0
+        restLabel = ""
+        restSub = ""
+        restDate = ""
+        warmEnd = 0L
+        warmLen = WARMUP_SECS
+        dialKind = ""
+        dialOpen = false
         update { st }
+        flush()
         syncGymNotifications(ctx, this)
-        syncWaterReminder(ctx, state.settings)
+        syncWaterReminder(ctx, state.settings, forceReschedule = true)
         return true
     }
-    fun resetWorkouts() = update { it.copy(workouts = seedState().workouts, schedule = seedState().schedule) }
+    fun resetWorkouts() = update {
+        val seed = seedState()
+        it.copy(workouts = seed.workouts, schedule = seed.schedule, machines = seed.machines, cardioPlan = seed.cardioPlan)
+    }
 }
 
-internal fun readSavedAppState(ctx: Context): AppState? {
-    val f = File(ctx.filesDir, "weekgrid-gym.json")
-    return runCatching { json.decodeFromString<Saved>(f.readText()).state }.getOrNull()
-}
-
-internal fun appendWaterOffline(ctx: Context, date: String, ml: Int, type: String, now: Long = System.currentTimeMillis()) {
-    if (ml !in 1..10000) return
-    val f = File(ctx.filesDir, "weekgrid-gym.json")
-    val saved = runCatching { json.decodeFromString<Saved>(f.readText()) }.getOrNull() ?: return
-    val normType = if (type == WATER_GYM) WATER_GYM else WATER_REGULAR
-    if (normType == WATER_GYM && !sessionStarted(saved.state, date)) return
-    val oldLog = saved.state.logs[date] ?: DayLog()
-    val updatedState = saved.state.copy(logs = saved.state.logs + (date to oldLog.copy(water = oldLog.water + WaterLog(ml, now, normType))))
-    val tmp = File(f.path + ".tmp")
-    tmp.writeText(json.encodeToString(Saved.serializer(), saved.copy(state = updatedState)))
-    tmp.renameTo(f)
+internal fun ensureStore(ctx: Context): Store {
+    val appCtx = ctx.applicationContext ?: ctx
+    if (!App.isReady()) App.store = Store(appCtx)
+    return App.store
 }

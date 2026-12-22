@@ -1,5 +1,6 @@
 package dev.weekgrid.gym.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -21,9 +22,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -76,9 +78,8 @@ private data class DialSpec(
 )
 
 /**
- * Full-screen circular timer overlay for all 5 gym timers:
+ * Full-screen edge-to-edge circular timer overlay for all 5 gym timers:
  * warmup (5:00), timed exercise set, rest between sets, workout session clock, and cardio.
- * Also monitors timers in the background when minimized so end-of-timer vibration/transitions fire reliably.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -88,10 +89,13 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var restGoFlash by remember { mutableStateOf(false) }
     var warmGoFlash by remember { mutableStateOf(false) }
+    var cardioGoFlash by remember { mutableStateOf(false) }
+    var cardioFlashName by remember { mutableStateOf("Cardio") }
+    var cardioFlashGoal by remember { mutableStateOf("") }
     var waterDialogDate by remember { mutableStateOf<String?>(null) }
 
     val anyTick = store.warmEnd > 0 || store.restEnd > 0 || store.holdRun?.running == true ||
-        store.cardioRun?.running == true || store.dialOpen || restGoFlash || warmGoFlash
+        store.cardioRun?.running == true || store.dialOpen || restGoFlash || warmGoFlash || cardioGoFlash
 
     DisposableEffect(anyTick) {
         if (anyTick) view.keepScreenOn = true
@@ -102,38 +106,44 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
         while (anyTick) {
             now = System.currentTimeMillis()
             if (store.warmEnd > 0 && now >= store.warmEnd) {
+                val showFlash = store.dialOpen && store.dialKind == "warm"
                 buzz(ctx, pattern = longArrayOf(0, 220, 120, 220))
                 if (store.state.settings.sound) playTimerBeep(ctx)
-                cancelTimerDoneAlert(ctx)
+                cancelTimerDoneAlert(ctx, "workout")
                 store.stopWarmup()
-                warmGoFlash = true
+                warmGoFlash = showFlash
             }
             val h = store.holdRun
             if (h != null && h.running && now >= h.end) {
                 buzz(ctx, pattern = longArrayOf(0, 260, 100, 260))
                 if (store.state.settings.sound) playTimerBeep(ctx)
-                cancelTimerDoneAlert(ctx)
+                cancelTimerDoneAlert(ctx, "workout")
                 val nxt = store.finishHold(h.total, now = now)
                 if (nxt?.next == true && nxt.key != null) onHoldTransition?.invoke(nxt.key)
             }
             if (store.restEnd > 0 && now >= store.restEnd) {
+                val showFlash = store.dialOpen && store.dialKind == "rest"
                 buzz(ctx, pattern = longArrayOf(0, 250, 120, 250))
                 if (store.state.settings.sound) playTimerBeep(ctx)
-                cancelTimerDoneAlert(ctx)
+                cancelTimerDoneAlert(ctx, "workout")
                 store.stopRest()
-                restGoFlash = true
+                restGoFlash = showFlash
             }
             val cRun = store.cardioRun
             if (cRun != null && cRun.running) {
                 val el = (cRun.acc + (now - cRun.startedAt)) / 1000
                 if (el >= cRun.goal && !cRun.rang) {
+                    val showFlash = store.dialOpen && store.dialKind == "cardio"
                     buzz(ctx, pattern = longArrayOf(0, 300, 150, 300, 150, 500))
                     if (store.state.settings.sound) playTimerBeep(ctx)
-                    cancelTimerDoneAlert(ctx)
+                    cancelTimerDoneAlert(ctx, "cardio")
                     val m = store.state.machines.find { it.id == cRun.machine }
                     if (m?.mode == "down") {
+                        cardioFlashName = m.name
+                        cardioFlashGoal = mmss(cRun.goal.toLong())
                         store.saveCardio(cRun.date, m, cRun.goal, cRun.goal)
                         store.setRun(null)
+                        cardioGoFlash = showFlash
                     } else {
                         store.setRun(cRun.copy(rang = true))
                     }
@@ -149,16 +159,23 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
     LaunchedEffect(warmGoFlash) {
         if (warmGoFlash) { delay(2200); warmGoFlash = false }
     }
+    LaunchedEffect(cardioGoFlash) {
+        if (cardioGoFlash) { delay(2200); cardioGoFlash = false }
+    }
 
     val st = store.state
     val spec: DialSpec? = when {
-        warmGoFlash && store.dialKind == "warm" -> DialSpec(
+        warmGoFlash -> DialSpec(
             kind = "warm", tag = "Warmup", name = "Warmup", time = "Go",
             sub = "Warmup done · hit your first set", frac = 1f, accent = C.mint, rang = true,
         )
-        restGoFlash && store.dialKind == "rest" -> DialSpec(
+        restGoFlash -> DialSpec(
             kind = "rest", tag = "Rest", name = store.restLabel.ifBlank { "Rest" }, time = "Go",
             sub = "Next set!", frac = 1f, accent = C.mint, rang = true,
+        )
+        cardioGoFlash -> DialSpec(
+            kind = "cardio_done", tag = "Cardio", name = cardioFlashName, time = "Done",
+            sub = "Goal $cardioFlashGoal saved", frac = 1f, accent = C.mint, rang = true,
         )
         !store.dialOpen -> null
         store.dialKind == "warm" && store.warmEnd > now -> {
@@ -234,6 +251,16 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
         else -> null
     }
 
+    val dismissDial = {
+        restGoFlash = false
+        warmGoFlash = false
+        cardioGoFlash = false
+        waterDialogDate = null
+        store.hideDial()
+    }
+
+    BackHandler(enabled = spec != null) { dismissDial() }
+
     AnimatedVisibility(visible = spec != null, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
         val s = spec ?: return@AnimatedVisibility
         val sweep by animateFloatAsState(s.frac.coerceIn(0f, 1f) * 360f, tween(200), label = "dialSweep")
@@ -248,11 +275,12 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                 .background(Color(0xF5040407))
                 .background(bgBrush)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 22.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top bar: tag + hide button
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
@@ -287,26 +315,20 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                         .clip(CircleShape)
                         .background(C.raise)
                         .border(1.dp, C.line, CircleShape)
-                        .clickable {
-                            restGoFlash = false
-                            warmGoFlash = false
-                            waterDialogDate = null
-                            store.hideDial()
-                        },
+                        .clickable { dismissDial() },
                     contentAlignment = Alignment.Center,
                 ) {
                     T("✕", 18.sp, C.text, FontWeight.Bold)
                 }
             }
 
-            // Giant circular ring with exercise/workout/machine name + countdown in the middle
             Box(
                 Modifier
                     .fillMaxWidth(0.88f)
                     .aspectRatio(1f),
                 contentAlignment = Alignment.Center,
             ) {
-                Canvas(Modifier.fillMaxSize().padding(10.dp)) {
+                Canvas(Modifier.fillMaxSize().padding(16.dp)) {
                     val stroke = Stroke(width = 15.dp.toPx(), cap = StrokeCap.Round)
                     drawArc(
                         color = Color.White.copy(alpha = 0.08f),
@@ -372,12 +394,11 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                 }
             }
 
-            // Controls for each timer mode
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 when (s.kind) {
                     "warm" -> {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Btn("+1 min", { store.addWarmup(60) }, Modifier.weight(1f))
+                            Btn("+1 min", { warmGoFlash = false; store.addWarmup(60) }, Modifier.weight(1f))
                             Btn(
                                 if (s.rang) "Done" else "Skip warmup",
                                 { warmGoFlash = false; store.stopWarmup() },
@@ -405,9 +426,13 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             REST_CHOICES.forEach { sec ->
-                                Chip(mmss(sec.toLong()), chosenRest == sec, { store.setSessionRest(restDate, sec) })
+                                Chip(mmss(sec.toLong()), chosenRest == sec, {
+                                    val wasFlashing = restGoFlash
+                                    restGoFlash = false
+                                    store.setSessionRest(restDate, sec, restartIfStopped = wasFlashing)
+                                })
                             }
-                            Chip("+15s", false, { store.addRest(15) })
+                            Chip("+15s", false, { restGoFlash = false; store.addRest(15) })
                         }
                         Spacer(Modifier.height(12.dp))
                         Btn(
@@ -457,6 +482,9 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                             Spacer(Modifier.height(8.dp))
                             Btn("Discard", { store.setRun(null) }, Modifier.fillMaxWidth(), danger = true, small = true)
                         }
+                    }
+                    "cardio_done" -> {
+                        Btn("Done", { cardioGoFlash = false }, Modifier.fillMaxWidth(), primary = true, color = C.mint)
                     }
                 }
             }

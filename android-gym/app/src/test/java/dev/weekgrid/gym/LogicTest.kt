@@ -19,7 +19,11 @@ class LogicTest {
     @Test fun parsesReps() {
         assertEquals(Reps(10, "reps"), parseReps("8-10"))
         assertEquals(Reps(60, "s"), parseReps("45-60 sec"))
+        assertEquals(Reps(40, "s"), parseReps("40s"))
+        assertEquals(Reps(60, "s"), parseReps("45-60s"))
+        assertEquals(Reps(30, "s"), parseReps("30 s"))
         assertEquals(Reps(10, "reps"), parseReps("8-10 per leg"))
+        assertEquals(Reps(10, "reps"), parseReps("10 reps"))
         assertEquals(Reps(null, "reps"), parseReps(""))
     }
 
@@ -229,5 +233,36 @@ class LogicTest {
         val restored = json.decodeFromString(AppState.serializer(), legacyJson)
         assertEquals(MOTION_FULL, restored.settings.motion)
         assertTrue(restored.logs["2026-12-01"]!!.water.isEmpty())
+    }
+
+    @Test fun restOverriderenamedExerciseKeyAndAmPmFormatting() {
+        val mon = LocalDate.of(2026, 12, 21) // Monday
+        val renamedBench = bench.copy(name = "Barbell Bench Press", id = "flat barbell bench")
+        assertEquals("flat barbell bench", exLogKey(renamedBench))
+
+        val stScheduled = AppState(
+            workouts = listOf(Workout("pushA", "Push A", listOf(renamedBench))),
+            schedule = mapOf("mon" to "pushA"),
+            logs = mapOf("2026-12-21" to DayLog(gym = mapOf("flat barbell bench" to listOf(SetLog("45", "8"))))),
+        )
+        assertEquals(Progress(1, 4), progress(stScheduled, mon))
+
+        // Overriding a scheduled workout day to REST_OVERRIDE returns null workout
+        val stRestOverride = stScheduled.copy(
+            logs = mapOf("2026-12-21" to DayLog(workoutId = REST_OVERRIDE)),
+        )
+        assertNull(workoutFor(stRestOverride, mon))
+
+        // Unpinned dual-mode session defaults consistently to heavy in both modeOf and lastSession
+        val stUnpinned = AppState(
+            logs = mapOf("2026-12-14" to DayLog(gym = mapOf("flat barbell bench" to List(4) { SetLog("40", "6") }))),
+        )
+        assertEquals("heavy", modeOf(stUnpinned, "2026-12-21", renamedBench))
+        assertEquals(4, lastSession(stUnpinned, exLogKey(renamedBench), "2026-12-21", "heavy")?.sets?.size)
+
+        assertEquals("12 AM", fmtHourAmPm(0))
+        assertEquals("7 AM", fmtHourAmPm(7))
+        assertEquals("12 PM", fmtHourAmPm(12))
+        assertEquals("10 PM", fmtHourAmPm(22))
     }
 }

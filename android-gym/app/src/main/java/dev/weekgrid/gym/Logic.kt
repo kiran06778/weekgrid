@@ -12,6 +12,7 @@ import kotlin.math.sin
 const val KG_STEP = 2.5
 const val KG_MAX = 50.0
 const val WARMUP_SECS = 300
+const val REST_OVERRIDE = "__rest__"
 const val WATER_REGULAR = "regular"
 const val WATER_GYM = "gym"
 const val MOTION_FULL = "full"
@@ -27,6 +28,7 @@ val DAYS = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 val DAY_NAMES = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 fun exKey(name: String) = name.trim().lowercase().replace(Regex("\\s+"), " ")
+fun exLogKey(ex: Exercise): String = ex.id.takeIf { it.isNotBlank() }?.let(::exKey) ?: exKey(ex.name)
 fun dayKey(d: LocalDate) = DAYS[d.dayOfWeek.value - 1]
 fun iso(d: LocalDate) = d.toString()
 
@@ -34,7 +36,7 @@ data class Reps(val target: Int?, val unit: String) // unit: reps | s
 
 fun parseReps(s: String?): Reps {
     val nums = Regex("\\d+(\\.\\d+)?").findAll(s ?: "").map { it.value.toDouble() }.toList()
-    val timed = Regex("sec|\\bs\\b", RegexOption.IGNORE_CASE).containsMatchIn(s ?: "")
+    val timed = Regex("sec|(?:\\d|\\s)s\\b|\\bs\\b", RegexOption.IGNORE_CASE).containsMatchIn(s ?: "")
     return Reps(nums.lastOrNull()?.roundToInt(), if (timed) "s" else "reps")
 }
 
@@ -50,12 +52,12 @@ fun hms(s: Long): String = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s % 3
 fun hasModes(ex: Exercise) = !ex.heavy.isNullOrBlank()
 fun repsFor(ex: Exercise, mode: String) = if (mode == "heavy" && hasModes(ex)) ex.heavy!! else ex.reps
 fun stepFor(ex: Exercise) = ex.step ?: if (ex.form) 1.0 else KG_STEP
-private fun modeOn(st: AppState, d: String, key: String) = st.logs[d]?.mode?.get(key) ?: "form"
+private fun modeOn(st: AppState, d: String, key: String) = st.logs[d]?.mode?.get(key) ?: "heavy"
 
 /** The mode for this exercise on this day: what was picked, else what was used last time, else heavy. */
 fun modeOf(st: AppState, date: String, ex: Exercise): String {
     if (!hasModes(ex)) return if (ex.form) "form" else "normal"
-    val key = exKey(ex.name)
+    val key = exLogKey(ex)
     st.logs[date]?.mode?.get(key)?.let { return it }
     val prev = st.logs.keys.filter { it < date && st.logs[it]?.mode?.containsKey(key) == true }.maxOrNull()
     return prev?.let { st.logs[it]!!.mode[key] } ?: "heavy"
@@ -92,7 +94,9 @@ fun suggestedKg(tip: String?): Double? = tip?.let { Regex("^Try ([\\d.]+) kg").f
 
 // ---- Day context ----
 fun workoutFor(st: AppState, date: LocalDate): Workout? {
-    val id = st.logs[iso(date)]?.workoutId ?: st.schedule[dayKey(date)]
+    val picked = st.logs[iso(date)]?.workoutId
+    if (picked == REST_OVERRIDE) return null
+    val id = picked ?: st.schedule[dayKey(date)]
     return st.workouts.find { it.id == id }
 }
 
@@ -111,7 +115,7 @@ fun progress(st: AppState, date: LocalDate): Progress {
     for (ex in exercisesFor(st, date)) {
         val n = planned(ex)
         total += n
-        done += minOf(n, setsFor(st, iso(date), exKey(ex.name), n).count { it.filled() })
+        done += minOf(n, setsFor(st, iso(date), exLogKey(ex), n).count { it.filled() })
     }
     return Progress(done, total)
 }
@@ -124,24 +128,24 @@ private data class OpenSet(val ex: Exercise, val key: String, val j: Int, val to
 fun activeExercise(st: AppState, date: String, exs: List<Exercise>, justKey: String? = null, fallbackKey: String? = null): ActiveEx {
     if (exs.isEmpty()) return ActiveEx("Rest", "", false, null)
     fun openSetOf(ex: Exercise): OpenSet? {
-        val k = exKey(ex.name)
+        val k = exLogKey(ex)
         val sets = setsFor(st, date, k, planned(ex))
         val j = sets.indexOfFirst { !it.filled() }
         return if (j == -1) null else OpenSet(ex, k, j, sets.size)
     }
     val focus = justKey ?: fallbackKey
-    val idx = if (focus != null) exs.indexOfFirst { exKey(it.name) == focus } else -1
+    val idx = if (focus != null) exs.indexOfFirst { exLogKey(it) == focus || exKey(it.name) == focus } else -1
     if (idx >= 0) {
         openSetOf(exs[idx])?.let { return ActiveEx(it.ex.name, "Set ${it.j + 1} of ${it.total}", false, it.key) }
         for (ex in exs.drop(idx + 1) + exs.take(idx)) {
             openSetOf(ex)?.let { return ActiveEx(it.ex.name, "Up next · Set ${it.j + 1} of ${it.total}", true, it.key) }
         }
-        return ActiveEx(exs[idx].name, "All sets logged", false, focus)
+        return ActiveEx(exs[idx].name, "All sets logged", false, exLogKey(exs[idx]))
     }
     for (ex in exs) {
         openSetOf(ex)?.let { return ActiveEx(it.ex.name, "Set ${it.j + 1} of ${it.total}", false, it.key) }
     }
-    return ActiveEx(exs.first().name, "All sets logged", false, exKey(exs.first().name))
+    return ActiveEx(exs.first().name, "All sets logged", false, exLogKey(exs.first()))
 }
 
 // ---- Quick pick ----
@@ -193,6 +197,16 @@ fun waterProgress(ml: Int, goal: Int): Float =
 
 fun cleanMl(v: String): Int? = v.trim().toIntOrNull()?.takeIf { it in 1..10000 }
 fun cleanWaterGoal(v: String): Int? = v.trim().toIntOrNull()?.takeIf { it in 100..20000 }
+
+fun fmtHourAmPm(hour: Int): String {
+    val h = hour.mod(24)
+    return when {
+        h == 0 -> "12 AM"
+        h < 12 -> "$h AM"
+        h == 12 -> "12 PM"
+        else -> "${h - 12} PM"
+    }
+}
 
 fun nextWaterReminderAt(
     now: LocalDateTime,

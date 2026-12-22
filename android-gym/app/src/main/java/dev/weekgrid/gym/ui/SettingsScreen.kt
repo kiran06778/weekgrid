@@ -31,6 +31,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,8 +42,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.weekgrid.gym.CardioPlan
 import dev.weekgrid.gym.DAYS
 import dev.weekgrid.gym.DAY_NAMES
@@ -53,6 +59,8 @@ import dev.weekgrid.gym.REST_CHOICES
 import dev.weekgrid.gym.Store
 import dev.weekgrid.gym.Workout
 import dev.weekgrid.gym.canPostNotifications
+import dev.weekgrid.gym.exKey
+import dev.weekgrid.gym.fmtHourAmPm
 import dev.weekgrid.gym.fmtKg
 import dev.weekgrid.gym.mmss
 import dev.weekgrid.gym.normMotion
@@ -66,15 +74,27 @@ import java.time.LocalDate
 fun SettingsScreen(store: Store, edit: (String) -> Unit) {
     val st = store.state
     val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var confirmReset by remember { mutableStateOf(false) }
     var newItem by remember { mutableStateOf("") }
     var editWaterGoals by remember { mutableStateOf(false) }
     var notifGranted by remember { mutableStateOf(canPostNotifications(ctx)) }
+
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notifGranted = canPostNotifications(ctx)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notifGranted = granted || canPostNotifications(ctx)
         if (notifGranted) {
             syncGymNotifications(ctx, store)
-            syncWaterReminder(ctx, store.state.settings)
+            syncWaterReminder(ctx, store.state.settings, forceReschedule = false)
         }
     }
 
@@ -160,7 +180,8 @@ fun SettingsScreen(store: Store, edit: (String) -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     T("Water reminder", 14.sp, weight = FontWeight.SemiBold)
-                    T("${st.settings.waterRemindMl} ml every ${st.settings.waterRemindHours}h · 7 AM – 10 PM", 12.sp, C.muted)
+                    val windowLabel = "${fmtHourAmPm(st.settings.waterRemindStartHour)} – ${fmtHourAmPm(st.settings.waterRemindEndHour)}"
+                    T("${st.settings.waterRemindMl} ml every ${st.settings.waterRemindHours}h · $windowLabel", 12.sp, C.muted)
                 }
                 Btn("Test", { postWaterReminderNow(ctx, st.settings, st) }, small = true)
                 Spacer(Modifier.width(8.dp))
@@ -226,16 +247,22 @@ fun SettingsScreen(store: Store, edit: (String) -> Unit) {
             Label("Cardio plan")
             DAYS.forEachIndexed { i, k ->
                 val plan = st.cardioPlan[k]
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    T(DAY_NAMES[i].take(3), 15.sp, modifier = Modifier.width(48.dp))
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    T(DAY_NAMES[i].take(3), 14.sp, modifier = Modifier.width(38.dp))
                     Picker(
                         st.machines.find { it.id == plan?.machine }?.name ?: "None",
                         listOf<Pair<String, String?>>("None" to null) + st.machines.map { it.name to it.id },
                         Modifier.weight(1f),
                     ) { id -> store.update { s -> s.copy(cardioPlan = if (id == null) s.cardioPlan - k else s.cardioPlan + (k to CardioPlan(id, plan?.min ?: 10))) } }
                     if (plan != null) {
-                        Stepper(plan.min, 1, 180) { m -> store.update { s -> s.copy(cardioPlan = s.cardioPlan + (k to plan.copy(min = m))) } }
-                        T(" min", 13.sp, C.muted)
+                        Stepper(plan.min, 1, 180, compact = true) { m ->
+                            store.update { s -> s.copy(cardioPlan = s.cardioPlan + (k to plan.copy(min = m))) }
+                        }
+                        T("m", 13.sp, C.muted)
                     }
                 }
             }
@@ -282,10 +309,10 @@ fun SettingsScreen(store: Store, edit: (String) -> Unit) {
             Spacer(Modifier.height(8.dp))
             Btn("Reset workouts to defaults", { confirmReset = true }, danger = true, small = true)
         }
-        T("WeekGrid Gym 1.2", 12.sp, C.dim, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
+        T("WeekGrid Gym 1.3", 12.sp, C.dim, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
     }
 
-    if (confirmReset) Confirm("Reset workouts?", "Your workouts and weekly plan go back to the defaults. Logged sets are kept.", "Reset", { confirmReset = false }) {
+    if (confirmReset) Confirm("Reset workouts?", "Your workouts, cardio plan, and weekly plan go back to defaults. Logged sets are kept.", "Reset", { confirmReset = false }) {
         store.resetWorkouts(); confirmReset = false
     }
     if (editWaterGoals) WaterGoalsDialog(store) { editWaterGoals = false }
@@ -296,10 +323,18 @@ fun Picker(current: String, options: List<Pair<String, String?>>, modifier: Modi
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         Row(
-            Modifier.clip(RoundedCornerShape(10.dp)).background(C.raise2).clickable { open = true }.padding(horizontal = 12.dp, vertical = 8.dp),
+            Modifier.clip(RoundedCornerShape(10.dp)).background(C.raise2).clickable { open = true }.padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            T(current, 14.sp, if (current == "Rest" || current == "None") C.muted else C.text, FontWeight.SemiBold)
+            Text(
+                text = current,
+                fontSize = 14.sp,
+                color = if (current == "Rest" || current == "None") C.muted else C.text,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
             T("  ▾", 12.sp, C.muted)
         }
         DropdownMenu(open, { open = false }, Modifier.background(C.raise2)) {
@@ -309,11 +344,12 @@ fun Picker(current: String, options: List<Pair<String, String?>>, modifier: Modi
 }
 
 @Composable
-fun Stepper(value: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
+fun Stepper(value: Int, min: Int, max: Int, compact: Boolean = false, onChange: (Int) -> Unit) {
+    val hPad = if (compact) 7.dp else 10.dp
     Row(verticalAlignment = Alignment.CenterVertically) {
-        T("−", 18.sp, C.muted, FontWeight.Bold, Modifier.clip(CircleShape).clickable { onChange((value - 1).coerceAtLeast(min)) }.padding(horizontal = 10.dp, vertical = 4.dp))
+        T("−", 18.sp, C.muted, FontWeight.Bold, Modifier.clip(CircleShape).clickable { onChange((value - 1).coerceAtLeast(min)) }.padding(horizontal = hPad, vertical = 4.dp))
         T("$value", 15.sp, weight = FontWeight.Bold)
-        T("+", 18.sp, C.muted, FontWeight.Bold, Modifier.clip(CircleShape).clickable { onChange((value + 1).coerceAtMost(max)) }.padding(horizontal = 10.dp, vertical = 4.dp))
+        T("+", 18.sp, C.muted, FontWeight.Bold, Modifier.clip(CircleShape).clickable { onChange((value + 1).coerceAtMost(max)) }.padding(horizontal = hPad, vertical = 4.dp))
     }
 }
 
@@ -328,7 +364,10 @@ fun Confirm(title: String, body: String, action: String, dismiss: () -> Unit, ok
 @Composable
 fun WorkoutEditor(store: Store, id: String, back: () -> Unit) {
     val w = store.state.workouts.find { it.id == id }
-    if (w == null) return
+    if (w == null) {
+        LaunchedEffect(Unit) { back() }
+        return
+    }
     var confirmDelete by remember { mutableStateOf(false) }
     fun save(f: (Workout) -> Workout) = store.update { s -> s.copy(workouts = s.workouts.map { if (it.id == id) f(it) else it }) }
     fun saveEx(i: Int, f: (Exercise) -> Exercise) = save { wk -> wk.copy(exercises = wk.exercises.mapIndexed { j, e -> if (j == i) f(e) else e }) }
@@ -339,11 +378,16 @@ fun WorkoutEditor(store: Store, id: String, back: () -> Unit) {
             T("Edit workout", 22.sp, weight = FontWeight.Bold)
         }
         Field(w.name, { n -> save { it.copy(name = n) } }, Modifier.fillMaxWidth(), "Workout name", size = 18.sp)
-        T("Changes apply to every day that uses this workout. Logged sets are kept.", 12.sp, C.muted)
+        T("Changes apply to every day that uses this workout. Logged sets stay linked even when you rename an exercise.", 12.sp, C.muted)
         w.exercises.forEachIndexed { i, ex ->
             Panel(pad = 12.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Field(ex.name, { n -> saveEx(i) { it.copy(name = n) } }, Modifier.weight(1f), "Exercise name")
+                    Field(
+                        ex.name,
+                        { n -> saveEx(i) { cur -> cur.copy(id = cur.id.ifBlank { exKey(cur.name) }, name = n) } },
+                        Modifier.weight(1f),
+                        "Exercise name",
+                    )
                     T("↑", 18.sp, if (i > 0) C.text else C.dim, modifier = Modifier.clip(CircleShape).clickable(enabled = i > 0) {
                         save { wk -> wk.copy(exercises = wk.exercises.toMutableList().apply { add(i - 1, removeAt(i)) }) }
                     }.padding(8.dp))
@@ -368,7 +412,10 @@ fun WorkoutEditor(store: Store, id: String, back: () -> Unit) {
                 Field(ex.cue ?: "", { c -> saveEx(i) { it.copy(cue = c.ifBlank { null }) } }, Modifier.fillMaxWidth(), "Form cue (optional)", size = 13.sp, singleLine = false)
             }
         }
-        Btn("+ Add exercise", { save { it.copy(exercises = it.exercises + Exercise("New exercise")) } }, Modifier.fillMaxWidth())
+        Btn("+ Add exercise", {
+            val exId = "ex_" + System.currentTimeMillis().toString(36)
+            save { it.copy(exercises = it.exercises + Exercise("New exercise", id = exId)) }
+        }, Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
         Btn("Delete this workout", { confirmDelete = true }, danger = true, small = true)
         Spacer(Modifier.height(20.dp))

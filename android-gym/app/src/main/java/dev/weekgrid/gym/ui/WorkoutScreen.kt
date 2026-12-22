@@ -50,10 +50,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -67,6 +72,7 @@ import dev.weekgrid.gym.WATER_PRESETS
 import dev.weekgrid.gym.activeExercise
 import dev.weekgrid.gym.cleanKg
 import dev.weekgrid.gym.exKey
+import dev.weekgrid.gym.exLogKey
 import dev.weekgrid.gym.exercisesFor
 import dev.weekgrid.gym.filled
 import dev.weekgrid.gym.fmtKg
@@ -95,7 +101,7 @@ import java.time.LocalDate
 
 /** Everything one exercise card needs. */
 class ExView(st: AppState, date: String, val ex: Exercise) {
-    val key = exKey(ex.name)
+    val key = exLogKey(ex)
     val mode = modeOf(st, date, ex)
     val repsNow = repsFor(ex, mode)
     private val parsed = parseReps(repsNow)
@@ -108,7 +114,7 @@ class ExView(st: AppState, date: String, val ex: Exercise) {
     val sets: List<SetLog> = setsFor(st, date, key, planned(ex))
     val done = sets.count { it.filled() }
     val modePicked = st.logs[date]?.mode?.containsKey(key) == true
-    val isExtra = st.logs[date]?.extra?.any { exKey(it.name) == key } == true
+    val isExtra = st.logs[date]?.extra?.any { exLogKey(it) == key || exKey(it.name) == key } == true
 
     /** Weight to suggest for set j: previous set today, else the tip, else last time's top. */
     fun hint(j: Int): String {
@@ -124,7 +130,13 @@ class ExView(st: AppState, date: String, val ex: Exercise) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun WorkoutScreen(store: Store, d: LocalDate, back: () -> Unit) {
+fun WorkoutScreen(
+    store: Store,
+    d: LocalDate,
+    back: () -> Unit,
+    pendingOpenKey: String? = null,
+    onConsumeOpenKey: (() -> Unit)? = null,
+) {
     val st = store.state
     val date = iso(d)
     val ctx = LocalContext.current
@@ -136,13 +148,26 @@ fun WorkoutScreen(store: Store, d: LocalDate, back: () -> Unit) {
     val log = st.logs[date]
     val p = progress(st, d)
     val views = exs.map { ExView(st, date, it) }
-    var openKey by rememberSaveable { mutableStateOf(views.firstOrNull { it.done < planned(it.ex) }?.key ?: views.firstOrNull()?.key) }
-    val pick = remember { mutableStateMapOf<String, Int>() }
+    var openKey by rememberSaveable(date) { mutableStateOf(views.firstOrNull { it.done < planned(it.ex) }?.key ?: views.firstOrNull()?.key) }
+    LaunchedEffect(pendingOpenKey) {
+        if (!pendingOpenKey.isNullOrBlank()) {
+            openKey = pendingOpenKey
+            onConsumeOpenKey?.invoke()
+        }
+    }
+    val pick = remember(date) { mutableStateMapOf<String, Int>() }
     var adding by remember { mutableStateOf(false) }
     var packing by remember { mutableStateOf(false) }
     var waterDialog by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
+    val clockTicking = log?.start != null && log.end == null && !log.done
+    LaunchedEffect(clockTicking) {
+        now = System.currentTimeMillis()
+        while (clockTicking) {
+            delay(1000)
+            now = System.currentTimeMillis()
+        }
+    }
     val list = rememberLazyListState()
 
     fun finish() { if (st.settings.pack.isNotEmpty()) packing = true else { store.finish(date); buzz(ctx, 40) } }
@@ -258,7 +283,7 @@ fun ExerciseCard(
         store.startHold(
             date = date, key = v.key, j = j, name = ex.name,
             sub = "Set ${j + 1} of ${v.sets.size} · ${secs}s target",
-            secs = secs, kg = kgNow, restSecs = restFor(store.state, date),
+            secs = secs, kg = kgNow,
         )
     }
 
@@ -370,9 +395,17 @@ fun QuickPick(store: Store, v: ExView, j: Int, onKg: (Double) -> Unit, onReps: (
     val chosen = if (s.kg.isBlank()) null else kgNum(s.kg)
     val near = v.hint(j).toDoubleOrNull()
     val listState = rememberLazyListState()
+    val nestedTrap = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                Offset(0f, available.y)
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                Velocity(0f, available.y)
+        }
+    }
     val focus = kgs.indexOfFirst { it == (chosen ?: near) }
     LaunchedEffect(focus) { if (focus >= 0) listState.animateScrollToItem(maxOf(0, focus - 2)) }
-    var custom by remember { mutableStateOf("") }
+    var custom by remember(v.key, j) { mutableStateOf("") }
     val shape = RoundedCornerShape(14.dp)
 
     Column(Modifier.fillMaxWidth().padding(start = 40.dp, top = 4.dp, bottom = 8.dp).clip(shape).background(C.gym.copy(alpha = .05f)).border(1.dp, C.line, shape).padding(12.dp)) {
@@ -385,7 +418,7 @@ fun QuickPick(store: Store, v: ExView, j: Int, onKg: (Double) -> Unit, onReps: (
             if (!timed) {
                 Column(Modifier.width(108.dp)) {
                     Label("Weight")
-                    LazyColumn(state = listState, modifier = Modifier.height(232.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    LazyColumn(state = listState, modifier = Modifier.height(232.dp).nestedScroll(nestedTrap), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         itemsIndexed(kgs, key = { _, k -> k }) { _, k ->
                             val sel = chosen == k
                             val isNear = chosen == null && near == k
@@ -531,10 +564,16 @@ fun AddExerciseDialog(store: Store, date: String, close: () -> Unit, added: (Str
                     val day = LocalDate.parse(date)
                     when {
                         n.isEmpty() -> err = "Type the exercise name first"
-                        exercisesFor(store.state, day).any { exKey(it.name) == exKey(n) } -> err = "That exercise is already in this workout"
+                        exercisesFor(store.state, day).any { exLogKey(it) == exKey(n) || exKey(it.name) == exKey(n) } -> err = "That exercise is already in this workout"
                         else -> {
-                            store.addExtra(date, Exercise(n, (sets.toIntOrNull() ?: 3).coerceIn(1, 20), reps.trim().ifEmpty { "10" }))
-                            added(exKey(n)); close()
+                            val newEx = Exercise(
+                                name = n,
+                                sets = (sets.toIntOrNull() ?: 3).coerceIn(1, 20),
+                                reps = reps.trim().ifEmpty { "10" },
+                                id = "ex_" + System.currentTimeMillis().toString(36),
+                            )
+                            store.addExtra(date, newEx)
+                            added(exLogKey(newEx)); close()
                         }
                     }
                 }, Modifier.weight(1f), primary = true)

@@ -47,49 +47,56 @@ private val microwaveBeepPcm: ShortArray by lazy { generateMicrowaveBeepPcm() }
 private val playing = AtomicBoolean(false)
 
 /** Plays the microwave-style completion beep asynchronously using alarm attributes so it is audible in a gym. */
-fun playTimerBeep(ctx: Context) {
-    if (!playing.compareAndSet(false, true)) return
+fun playTimerBeep(ctx: Context, onFinished: (() -> Unit)? = null) {
+    if (!playing.compareAndSet(false, true)) {
+        runCatching { onFinished?.invoke() }
+        return
+    }
     val appCtx = ctx.applicationContext ?: ctx
     Thread({
-        runCatching {
-            val pcm = microwaveBeepPcm
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                .setAudioAttributes(attrs)
-                .build()
-            runCatching { am?.requestAudioFocus(focusReq) }
+        try {
+            runCatching {
+                val pcm = microwaveBeepPcm
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(attrs)
+                    .build()
+                runCatching { am?.requestAudioFocus(focusReq) }
 
-            val format = AudioFormat.Builder()
-                .setSampleRate(TIMER_BEEP_SAMPLE_RATE)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .build()
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(attrs)
-                .setAudioFormat(format)
-                .setBufferSizeInBytes(pcm.size * 2)
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build()
+                val format = AudioFormat.Builder()
+                    .setSampleRate(TIMER_BEEP_SAMPLE_RATE)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
 
-            try {
-                if (track.state == AudioTrack.STATE_INITIALIZED) {
-                    track.write(pcm, 0, pcm.size)
-                    track.play()
-                    Thread.sleep(900L)
+                try {
+                    if (track.state == AudioTrack.STATE_INITIALIZED) {
+                        track.write(pcm, 0, pcm.size)
+                        track.play()
+                        Thread.sleep(900L)
+                    }
+                } finally {
+                    runCatching {
+                        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
+                    }
+                    runCatching { track.release() }
+                    runCatching { am?.abandonAudioFocusRequest(focusReq) }
                 }
-            } finally {
-                runCatching {
-                    if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
-                }
-                runCatching { track.release() }
-                runCatching { am?.abandonAudioFocusRequest(focusReq) }
             }
+        } finally {
+            playing.set(false)
+            runCatching { onFinished?.invoke() }
         }
-        playing.set(false)
     }, "timer-beep").apply {
         isDaemon = true
         start()

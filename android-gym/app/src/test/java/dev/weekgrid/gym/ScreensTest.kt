@@ -33,6 +33,9 @@ class ScreensTest {
         rule.onAllNodesWithText("8").onFirst().performClick()  // reps for set 1
         rule.mainClock.advanceTimeBy(800)
         shot("3-after-set")
+        // First Back dismisses the full-screen Rest dial; second Back returns from WorkoutScreen to Today
+        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        rule.mainClock.advanceTimeBy(400)
         rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         rule.mainClock.advanceTimeBy(800)
         rule.onNodeWithText("History").performClick()

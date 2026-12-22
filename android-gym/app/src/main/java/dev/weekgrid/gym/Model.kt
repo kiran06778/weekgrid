@@ -11,6 +11,7 @@ data class Exercise(
     val form: Boolean = false,   // form-first: progress by reps and control
     val cue: String? = null,     // short form reminder
     val step: Double? = null,    // weight jump for the "try more" tip
+    val id: String = "",         // stable log key preserved across exercise renames
 )
 
 @Serializable
@@ -89,5 +90,4 @@ data class HoldRun(
     val end: Long = 0,
     val leftMs: Long = 0,
     val running: Boolean = true,
-    val restSecs: Int = 90,
 )
