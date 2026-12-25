@@ -169,6 +169,7 @@ fun postTimerDoneAlert(ctx: Context, title: String, body: String, notifId: Int =
         .setContentText(body.ifBlank { "Time's up" })
         .setContentIntent(openAppIntent(ctx))
         .setAutoCancel(true)
+        .setSilent(true)
         .setPriority(NotificationCompat.PRIORITY_HIGH)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setCategory(NotificationCompat.CATEGORY_ALARM)

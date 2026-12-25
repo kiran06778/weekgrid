@@ -1,5 +1,6 @@
 package dev.weekgrid.gym.ui
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -40,9 +41,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -51,9 +55,11 @@ import dev.weekgrid.gym.Store
 import dev.weekgrid.gym.dayKey
 import dev.weekgrid.gym.daySceneScore
 import dev.weekgrid.gym.exercisesFor
+import dev.weekgrid.gym.isWorkoutOverridden
 import dev.weekgrid.gym.iso
 import dev.weekgrid.gym.mmss
 import dev.weekgrid.gym.progress
+import dev.weekgrid.gym.scheduledWorkoutFor
 import dev.weekgrid.gym.workoutFor
 import kotlinx.coroutines.delay
 import java.time.Duration
@@ -101,8 +107,9 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
 
     val sel = LocalDate.parse(selS)
     val st = store.state
+    val ctx = LocalContext.current
     var cardio by remember { mutableStateOf(false) }
-    var picking by remember { mutableStateOf(false) }
+    var swapDate by remember { mutableStateOf<LocalDate?>(null) }
 
     val accent = dayAccent(sel)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
@@ -148,7 +155,7 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
             }
         }
         Spacer(Modifier.height(12.dp))
-        WeekStrip(store, sel, today) { selS = iso(it); picking = false }
+        WeekStrip(store, sel, today) { selS = iso(it); swapDate = null }
         Spacer(Modifier.height(16.dp))
 
         AnimatedContent(sel, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) }, label = "day") { d ->
@@ -156,23 +163,36 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
             val dIso = iso(d)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val w = workoutFor(st, d)
+                val scheduled = scheduledWorkoutFor(st, d)
+                val overridden = isWorkoutOverridden(st, d)
                 val log = st.logs[dIso]
                 val exs = exercisesFor(st, d)
                 val p = progress(st, d)
-                if (w == null && exs.isEmpty() || picking) {
+                if (w == null && exs.isEmpty()) {
                     Panel(border = dAccent.copy(alpha = 0.30f)) {
-                        T(if (picking) "Pick a workout" else "Rest day", 22.sp, weight = FontWeight.Bold)
-                        T(if (picking) "Only changes this day." else "Nothing planned. Recover, or train anyway.", 14.sp, C.muted)
-                        Spacer(Modifier.height(14.dp))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            st.workouts.forEach { wk ->
-                                Chip(wk.name, w?.id == wk.id, { store.pickWorkout(dIso, wk.id); picking = false })
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                T("Rest day", 22.sp, weight = FontWeight.Bold)
+                                T(
+                                    if (overridden) "Swapped · usually ${scheduled?.name ?: "Rest"}"
+                                    else "Nothing planned. Recover, or swap with a gym day.",
+                                    14.sp,
+                                    if (overridden) dAccent else C.muted,
+                                )
                             }
-                            if (picking) {
-                                Chip("Rest", w == null, { store.pickWorkout(dIso, REST_OVERRIDE); picking = false }, color = C.muted)
+                            SwapPill(active = overridden, accent = dAccent) { swapDate = d }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Btn("⇄ Swap with another day", { swapDate = d }, Modifier.fillMaxWidth(), color = dAccent)
+                        if (st.workouts.isNotEmpty()) {
+                            Spacer(Modifier.height(12.dp))
+                            Label("Or train today only")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                st.workouts.forEach { wk ->
+                                    Chip(wk.name, false, { store.pickWorkout(dIso, wk.id); buzz(ctx, 16) })
+                                }
                             }
                         }
-                        if (picking) { Spacer(Modifier.height(10.dp)); Btn("Cancel", { picking = false }, small = true) }
                     }
                 } else {
                     Panel(border = if (log?.done == true) C.mint.copy(alpha = .55f) else dAccent.copy(alpha = .36f)) {
@@ -180,8 +200,11 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
                             Column(Modifier.weight(1f)) {
                                 T(w?.name ?: "Extra workout", 24.sp, weight = FontWeight.Bold)
                                 T("${exs.size} exercises · ${p.total} sets", 14.sp, C.muted)
+                                if (overridden) {
+                                    T("Swapped · usually ${scheduled?.name ?: "Rest"}", 12.sp, dAccent, FontWeight.SemiBold)
+                                }
                             }
-                            T("Change", 13.sp, C.muted, FontWeight.SemiBold, Modifier.clip(RoundedCornerShape(8.dp)).clickable { picking = true }.padding(8.dp))
+                            SwapPill(active = overridden, accent = dAccent) { swapDate = d }
                         }
                         Spacer(Modifier.height(14.dp))
                         Bar(if (p.total > 0) p.done.toFloat() / p.total else 0f, if (log?.done == true) C.mint else C.gym)
@@ -218,6 +241,9 @@ fun TodayScreen(store: Store, open: (LocalDate) -> Unit) {
         }
     }
     if (cardio) CardioDialog(store, sel) { cardio = false }
+    swapDate?.let { target ->
+        SwapWorkoutDialog(store = store, date = target, close = { swapDate = null })
+    }
 }
 
 fun duration(start: Long?, end: Long?): String? {
@@ -312,6 +338,220 @@ fun WeekStrip(store: Store, sel: LocalDate, today: LocalDate, pick: (LocalDate) 
     }
     if (ChronoUnit.WEEKS.between(today.minusDays((today.dayOfWeek.value - 1).toLong()), monday) != 0L || sel != today) {
         T("Back to today", 13.sp, dayAccent(today), FontWeight.SemiBold, Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable { pick(today) }.padding(4.dp))
+    }
+}
+
+@Composable
+fun SwapPill(active: Boolean, accent: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier
+            .clip(shape)
+            .background(if (active) accent.copy(alpha = 0.16f) else C.raise2)
+            .border(1.dp, if (active) accent.copy(alpha = 0.55f) else C.line, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        T("⇄ Swap", 12.sp, if (active) accent else C.text, FontWeight.Bold)
+    }
+}
+
+private val SWAP_DOW_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE")
+private val SWAP_SHORT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SwapWorkoutDialog(
+    store: Store,
+    date: LocalDate,
+    close: () -> Unit,
+    onChanged: (() -> Unit)? = null,
+) {
+    val st = store.state
+    val ctx = LocalContext.current
+    val dIso = iso(date)
+    val dAccent = dayAccent(date)
+    val curW = workoutFor(st, date)
+    val curName = curW?.name ?: "Rest"
+    val scheduled = scheduledWorkoutFor(st, date)
+    val overridden = isWorkoutOverridden(st, date)
+    val baseMonday = date.minusDays((date.dayOfWeek.value - 1).toLong())
+    var weekOffset by remember(date) { mutableStateOf(0) }
+    val shownMonday = baseMonday.plusWeeks(weekOffset.toLong())
+    val shownSunday = shownMonday.plusDays(6)
+
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Panel(
+            Modifier
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            bg = C.surface,
+            pad = 20.dp,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    T("Swap workout day", 22.sp, weight = FontWeight.Bold)
+                    T(
+                        "${date.format(FULL_DATE)} · Currently $curName" +
+                            if (overridden) " (usually ${scheduled?.name ?: "Rest"})" else "",
+                        13.sp,
+                        if (overridden) dAccent else C.muted,
+                    )
+                }
+                T("✕", 18.sp, C.muted, modifier = Modifier.clip(CircleShape).clickable(onClick = close).padding(8.dp))
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Label("Swap with another day", Modifier.weight(1f))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(C.raise2)
+                            .border(1.dp, C.line, CircleShape)
+                            .clickable { weekOffset -= 1 },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        T("‹", 16.sp, C.text, FontWeight.Bold)
+                    }
+                    T(
+                        if (weekOffset == 0) "This week" else "${shownMonday.format(SWAP_SHORT_FMT)} – ${shownSunday.format(SWAP_SHORT_FMT)}",
+                        12.sp,
+                        C.muted,
+                        FontWeight.SemiBold,
+                    )
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(C.raise2)
+                            .border(1.dp, C.line, CircleShape)
+                            .clickable { weekOffset += 1 },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        T("›", 16.sp, C.text, FontWeight.Bold)
+                    }
+                }
+            }
+            T("Exchanges both days so neither workout is lost or duplicated.", 12.sp, C.muted)
+            Spacer(Modifier.height(10.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                (0..6).map { shownMonday.plusDays(it.toLong()) }.filter { it != date }.forEach { other ->
+                    val otherW = workoutFor(st, other)
+                    val otherName = otherW?.name ?: "Rest"
+                    val otherSched = scheduledWorkoutFor(st, other)
+                    val otherOver = isWorkoutOverridden(st, other)
+                    val otherLog = st.logs[iso(other)]
+                    val otherAccent = dayAccent(other)
+                    val rowShape = RoundedCornerShape(12.dp)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(rowShape)
+                            .background(C.raise)
+                            .border(1.dp, if (otherOver) otherAccent.copy(alpha = 0.45f) else C.line, rowShape)
+                            .clickable {
+                                store.swapWorkouts(date, other)
+                                buzz(ctx, 20)
+                                Toast.makeText(
+                                    ctx,
+                                    "Swapped ${date.format(SWAP_DOW_FMT)} ($otherName) ↔ ${other.format(SWAP_DOW_FMT)} ($curName)",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                onChanged?.invoke()
+                                close()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .width(58.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(otherAccent.copy(alpha = 0.16f))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            T("${other.format(SWAP_DOW_FMT)} ${other.dayOfMonth}", 12.sp, otherAccent, FontWeight.ExtraBold)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                T(
+                                    otherName,
+                                    15.sp,
+                                    if (otherW != null) C.text else C.muted,
+                                    FontWeight.Bold,
+                                )
+                                if (otherLog?.done == true) {
+                                    Tag("Done", C.mint)
+                                }
+                            }
+                            val subParts = buildList {
+                                add("${date.format(SWAP_DOW_FMT)} → $otherName · ${other.format(SWAP_DOW_FMT)} → $curName")
+                                if (otherOver) add("usually ${otherSched?.name ?: "Rest"}")
+                            }
+                            T(subParts.joinToString(" · "), 11.sp, C.muted, maxLines = 1)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        T("⇄", 16.sp, otherAccent, FontWeight.ExtraBold)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            Label("Or switch ${date.format(SWAP_DOW_FMT)} only")
+            T("Only changes ${date.format(SHORT_DATE)}; other days stay as planned.", 12.sp, C.muted)
+            Spacer(Modifier.height(10.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                st.workouts.forEach { wk ->
+                    val isSched = scheduled?.id == wk.id
+                    Chip(
+                        wk.name + if (isSched) " ★" else "",
+                        curW?.id == wk.id,
+                        {
+                            store.pickWorkout(dIso, wk.id)
+                            buzz(ctx, 16)
+                            onChanged?.invoke()
+                            close()
+                        },
+                    )
+                }
+                Chip(
+                    "Rest" + if (scheduled == null) " ★" else "",
+                    curW == null,
+                    {
+                        store.pickWorkout(dIso, REST_OVERRIDE)
+                        buzz(ctx, 16)
+                        onChanged?.invoke()
+                        close()
+                    },
+                    color = C.muted,
+                )
+            }
+
+            if (overridden) {
+                Spacer(Modifier.height(12.dp))
+                Btn(
+                    "Reset ${date.format(SWAP_DOW_FMT)} to usual (${scheduled?.name ?: "Rest"})",
+                    {
+                        store.pickWorkout(dIso, scheduled?.id ?: REST_OVERRIDE)
+                        buzz(ctx, 16)
+                        onChanged?.invoke()
+                        close()
+                    },
+                    Modifier.fillMaxWidth(),
+                    small = true,
+                    color = dAccent,
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Btn("Close", close, Modifier.fillMaxWidth(), small = true)
+        }
     }
 }
 

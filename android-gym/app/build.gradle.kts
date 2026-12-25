@@ -15,8 +15,8 @@ android {
         applicationId = "dev.weekgrid.gym.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
     // Signing key kept out of git (keystore.properties + release.keystore). Same key = updates keep your data.
     val ks = rootProject.file("keystore.properties")

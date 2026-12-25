@@ -93,11 +93,42 @@ fun suggestion(ex: Exercise, last: Last?, mode: String): String? {
 fun suggestedKg(tip: String?): Double? = tip?.let { Regex("^Try ([\\d.]+) kg").find(it)?.groupValues?.get(1)?.toDoubleOrNull() }
 
 // ---- Day context ----
+fun scheduledWorkoutFor(st: AppState, date: LocalDate): Workout? {
+    val id = st.schedule[dayKey(date)] ?: return null
+    return st.workouts.find { it.id == id }
+}
+
 fun workoutFor(st: AppState, date: LocalDate): Workout? {
     val picked = st.logs[iso(date)]?.workoutId
     if (picked == REST_OVERRIDE) return null
-    val id = picked ?: st.schedule[dayKey(date)]
-    return st.workouts.find { it.id == id }
+    if (picked != null) return st.workouts.find { it.id == picked }
+    return scheduledWorkoutFor(st, date)
+}
+
+fun isWorkoutOverridden(st: AppState, date: LocalDate): Boolean =
+    workoutFor(st, date)?.id != scheduledWorkoutFor(st, date)?.id
+
+fun withDayWorkout(st: AppState, date: LocalDate, workoutId: String?): AppState {
+    val dStr = iso(date)
+    val scheduledId = scheduledWorkoutFor(st, date)?.id
+    val validTargetId = workoutId?.takeIf { id -> id != REST_OVERRIDE && st.workouts.any { it.id == id } }
+    val storedId = when {
+        validTargetId == null -> if (scheduledId != null) REST_OVERRIDE else null
+        validTargetId == scheduledId -> null
+        else -> validTargetId
+    }
+    val cur = st.logs[dStr]
+    if (cur == null && storedId == null) return st
+    val nextLog = (cur ?: DayLog()).copy(workoutId = storedId)
+    return st.copy(logs = st.logs + (dStr to nextLog))
+}
+
+/** Swaps the active workout (or Rest day) between two calendar dates without altering the repeating weekly schedule. */
+fun swapDayWorkouts(st: AppState, dateA: LocalDate, dateB: LocalDate): AppState {
+    if (dateA == dateB) return st
+    val wA = workoutFor(st, dateA)?.id
+    val wB = workoutFor(st, dateB)?.id
+    return withDayWorkout(withDayWorkout(st, dateA, wB), dateB, wA)
 }
 
 fun exercisesFor(st: AppState, date: LocalDate): List<Exercise> =

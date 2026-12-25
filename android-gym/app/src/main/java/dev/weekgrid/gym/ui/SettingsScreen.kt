@@ -309,7 +309,7 @@ fun SettingsScreen(store: Store, edit: (String) -> Unit) {
             Spacer(Modifier.height(8.dp))
             Btn("Reset workouts to defaults", { confirmReset = true }, danger = true, small = true)
         }
-        T("WeekGrid Gym 1.3", 12.sp, C.dim, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
+        T("WeekGrid Gym 1.4", 12.sp, C.dim, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
     }
 
     if (confirmReset) Confirm("Reset workouts?", "Your workouts, cardio plan, and weekly plan go back to defaults. Logged sets are kept.", "Reset", { confirmReset = false }) {

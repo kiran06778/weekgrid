@@ -265,4 +265,49 @@ class LogicTest {
         assertEquals("12 PM", fmtHourAmPm(12))
         assertEquals("10 PM", fmtHourAmPm(22))
     }
+
+    @Test fun swapDayWorkoutsExchangesWorkoutDaysRestDaysAndRestoresDefaults() {
+        val pushA = Workout("pushA", "Push A", listOf(bench))
+        val pullA = Workout("pullA", "Pull A", listOf(lateral))
+        val legs = Workout("legs", "Legs", listOf(plank))
+        val base = AppState(
+            workouts = listOf(pushA, pullA, legs),
+            schedule = mapOf("mon" to "pushA", "tue" to "pullA", "sat" to "legs"),
+        )
+        val mon = LocalDate.of(2026, 12, 21) // Push A
+        val tue = LocalDate.of(2026, 12, 22) // Pull A
+        val wed = LocalDate.of(2026, 12, 23) // Rest
+        val sat = LocalDate.of(2026, 12, 26) // Legs
+        val nextMon = mon.plusWeeks(1)
+
+        // 1. Swap Monday (Push A) <-> Saturday (Legs)
+        val s1 = swapDayWorkouts(base, mon, sat)
+        assertEquals("legs", workoutFor(s1, mon)?.id)
+        assertEquals("pushA", workoutFor(s1, sat)?.id)
+        assertTrue(isWorkoutOverridden(s1, mon))
+        assertTrue(isWorkoutOverridden(s1, sat))
+        // Next week remains untouched
+        assertEquals("pushA", workoutFor(s1, nextMon)?.id)
+        assertFalse(isWorkoutOverridden(s1, nextMon))
+
+        // 2. Swap Monday (currently Legs) <-> Wednesday (currently Rest)
+        val s2 = swapDayWorkouts(s1, mon, wed)
+        assertNull(workoutFor(s2, mon))
+        assertEquals(REST_OVERRIDE, s2.logs[iso(mon)]?.workoutId)
+        assertEquals("legs", workoutFor(s2, wed)?.id)
+        assertEquals("pushA", workoutFor(s2, sat)?.id)
+
+        // 3. Swap back Wednesday (Legs) <-> Monday (Rest), then Monday (Legs) <-> Saturday (Push A) -> clean null overrides
+        val s3 = swapDayWorkouts(swapDayWorkouts(s2, wed, mon), mon, sat)
+        assertEquals("pushA", workoutFor(s3, mon)?.id)
+        assertNull(workoutFor(s3, wed))
+        assertEquals("legs", workoutFor(s3, sat)?.id)
+        assertFalse(isWorkoutOverridden(s3, mon))
+        assertFalse(isWorkoutOverridden(s3, wed))
+        assertFalse(isWorkoutOverridden(s3, sat))
+        assertNull(s3.logs[iso(mon)]?.workoutId)
+        assertNull(s3.logs[iso(wed)]?.workoutId)
+        assertNull(s3.logs[iso(sat)]?.workoutId)
+        assertEquals("pullA", workoutFor(s3, tue)?.id)
+    }
 }

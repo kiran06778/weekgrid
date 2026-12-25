@@ -50,7 +50,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.weekgrid.gym.App
 import dev.weekgrid.gym.MOTION_OFF
+import dev.weekgrid.gym.NOTIF_CARDIO_DONE
+import dev.weekgrid.gym.NOTIF_TIMER_DONE
 import dev.weekgrid.gym.REST_CHOICES
 import dev.weekgrid.gym.Store
 import dev.weekgrid.gym.cancelTimerDoneAlert
@@ -58,6 +61,7 @@ import dev.weekgrid.gym.hms
 import dev.weekgrid.gym.iso
 import dev.weekgrid.gym.mmss
 import dev.weekgrid.gym.normMotion
+import dev.weekgrid.gym.postTimerDoneAlert
 import dev.weekgrid.gym.progress
 import dev.weekgrid.gym.restFor
 import dev.weekgrid.gym.sessionStarted
@@ -110,6 +114,7 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                 buzz(ctx, pattern = longArrayOf(0, 220, 120, 220))
                 if (store.state.settings.sound) playTimerBeep(ctx)
                 cancelTimerDoneAlert(ctx, "workout")
+                if (!App.foreground) postTimerDoneAlert(ctx, "Warmup done!", "Hit your first set", NOTIF_TIMER_DONE)
                 store.stopWarmup()
                 warmGoFlash = showFlash
             }
@@ -118,14 +123,17 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                 buzz(ctx, pattern = longArrayOf(0, 260, 100, 260))
                 if (store.state.settings.sound) playTimerBeep(ctx)
                 cancelTimerDoneAlert(ctx, "workout")
+                if (!App.foreground) postTimerDoneAlert(ctx, "Timed set done!", "${h.name} complete", NOTIF_TIMER_DONE)
                 val nxt = store.finishHold(h.total, now = now)
                 if (nxt?.next == true && nxt.key != null) onHoldTransition?.invoke(nxt.key)
             }
             if (store.restEnd > 0 && now >= store.restEnd) {
                 val showFlash = store.dialOpen && store.dialKind == "rest"
+                val doneLabel = store.restLabel
                 buzz(ctx, pattern = longArrayOf(0, 250, 120, 250))
                 if (store.state.settings.sound) playTimerBeep(ctx)
                 cancelTimerDoneAlert(ctx, "workout")
+                if (!App.foreground) postTimerDoneAlert(ctx, "Rest done!", "Next set · ${doneLabel.ifBlank { "Go!" }}", NOTIF_TIMER_DONE)
                 store.stopRest()
                 restGoFlash = showFlash
             }
@@ -138,6 +146,9 @@ fun TimerRingOverlay(store: Store, activeDate: LocalDate, onHoldTransition: ((St
                     if (store.state.settings.sound) playTimerBeep(ctx)
                     cancelTimerDoneAlert(ctx, "cardio")
                     val m = store.state.machines.find { it.id == cRun.machine }
+                    if (!App.foreground) {
+                        postTimerDoneAlert(ctx, "Cardio goal reached!", "${m?.name ?: "Cardio"} · ${mmss(cRun.goal.toLong())}", NOTIF_CARDIO_DONE)
+                    }
                     if (m?.mode == "down") {
                         cardioFlashName = m.name
                         cardioFlashGoal = mmss(cRun.goal.toLong())

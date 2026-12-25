@@ -239,14 +239,16 @@ class Store(private val ctx: Context) {
         }
     }
 
-    fun pickWorkout(date: String, id: String?) = update { st ->
-        val scheduled = runCatching { st.schedule[dayKey(LocalDate.parse(date))] }.getOrNull()
-        val storedId = when {
-            id == null || id == REST_OVERRIDE -> if (scheduled != null) REST_OVERRIDE else null
-            id == scheduled -> null
-            else -> id
-        }
-        st.withLog(date) { it.copy(workoutId = storedId) }
+    fun pickWorkout(date: String, id: String?) {
+        val parsed = runCatching { LocalDate.parse(date) }.getOrNull() ?: return
+        update { st -> withDayWorkout(st, parsed, id) }
+        syncGymNotifications(ctx, this)
+    }
+
+    fun swapWorkouts(dateA: LocalDate, dateB: LocalDate) {
+        if (dateA == dateB) return
+        update { st -> swapDayWorkouts(st, dateA, dateB) }
+        syncGymNotifications(ctx, this)
     }
 
     fun finish(date: String) {

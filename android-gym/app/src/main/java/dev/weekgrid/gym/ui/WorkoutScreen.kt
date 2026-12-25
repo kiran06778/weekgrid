@@ -77,6 +77,7 @@ import dev.weekgrid.gym.exercisesFor
 import dev.weekgrid.gym.filled
 import dev.weekgrid.gym.fmtKg
 import dev.weekgrid.gym.hasModes
+import dev.weekgrid.gym.isWorkoutOverridden
 import dev.weekgrid.gym.iso
 import dev.weekgrid.gym.kgList
 import dev.weekgrid.gym.kgNum
@@ -89,6 +90,7 @@ import dev.weekgrid.gym.progress
 import dev.weekgrid.gym.repButtons
 import dev.weekgrid.gym.repsFor
 import dev.weekgrid.gym.restFor
+import dev.weekgrid.gym.scheduledWorkoutFor
 import dev.weekgrid.gym.secButtons
 import dev.weekgrid.gym.sessionStarted
 import dev.weekgrid.gym.setsFor
@@ -144,6 +146,8 @@ fun WorkoutScreen(
     DisposableEffect(Unit) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
 
     val w = workoutFor(st, d)
+    val scheduled = scheduledWorkoutFor(st, d)
+    val overridden = isWorkoutOverridden(st, d)
     val exs = exercisesFor(st, d)
     val log = st.logs[date]
     val p = progress(st, d)
@@ -159,6 +163,7 @@ fun WorkoutScreen(
     var adding by remember { mutableStateOf(false) }
     var packing by remember { mutableStateOf(false) }
     var waterDialog by remember { mutableStateOf(false) }
+    var swapping by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val clockTicking = log?.start != null && log.end == null && !log.done
     LaunchedEffect(clockTicking) {
@@ -178,8 +183,17 @@ fun WorkoutScreen(
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     T("‹", 30.sp, C.text, modifier = Modifier.clip(CircleShape).clickable(onClick = back).padding(horizontal = 10.dp))
                     Column(Modifier.weight(1f)) {
-                        T(w?.name ?: "Extra workout", 24.sp, weight = FontWeight.Bold)
-                        T(d.format(FULL_DATE), 13.sp, C.muted)
+                        T(w?.name ?: if (exs.isNotEmpty()) "Extra workout" else "Rest day", 24.sp, weight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            T(
+                                d.format(FULL_DATE) + if (overridden) " · usually ${scheduled?.name ?: "Rest"}" else "",
+                                13.sp,
+                                if (overridden) dayAccent(d) else C.muted,
+                                modifier = Modifier.weight(1f, fill = false),
+                                maxLines = 1,
+                            )
+                            SwapPill(active = overridden, accent = dayAccent(d)) { swapping = true }
+                        }
                     }
                     val start = log?.start
                     if (start != null) {
@@ -191,7 +205,7 @@ fun WorkoutScreen(
                             T(mmss((end - start) / 1000), 18.sp, if (log.done) C.mint else C.text, FontWeight.Bold)
                             T(if (log.done) "finished ↗" else "in the gym ↗", 11.sp, C.muted)
                         }
-                    } else if (log?.done != true) {
+                    } else if (log?.done != true && exs.isNotEmpty()) {
                         Chip("Start session", true, { store.startSessionWithWarmup(date); buzz(ctx, 20) }, color = C.mint)
                     }
                 }
@@ -218,6 +232,19 @@ fun WorkoutScreen(
                     }
                 }
             }
+            if (views.isEmpty()) {
+                item {
+                    Panel(border = dayAccent(d).copy(alpha = 0.35f)) {
+                        T("Rest day", 20.sp, weight = FontWeight.Bold)
+                        T("No exercises scheduled on this day right now.", 13.sp, C.muted)
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Btn("⇄ Swap workout", { swapping = true }, Modifier.weight(1f), color = dayAccent(d))
+                            Btn("Back to Today", back, Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
             itemsIndexed(views, key = { _, v -> v.key }) { _, v ->
                 ExerciseCard(
                     store, date, exs, v, open = openKey == v.key, picked = pick[v.key],
@@ -237,7 +264,7 @@ fun WorkoutScreen(
                         Spacer(Modifier.height(10.dp))
                         Btn("Reopen", { store.reopen(date) }, small = true)
                     }
-                } else {
+                } else if (views.isNotEmpty()) {
                     Btn("Mark workout done", ::finish, Modifier.fillMaxWidth(), primary = true)
                 }
             }
@@ -248,6 +275,18 @@ fun WorkoutScreen(
     if (adding) AddExerciseDialog(store, date, close = { adding = false }) { openKey = it }
     if (packing) PackDialog(st.settings.pack, close = { packing = false }) { packing = false; store.finish(date); buzz(ctx, 40) }
     if (waterDialog) GymWaterDialog(store, date) { waterDialog = false }
+    if (swapping) {
+        SwapWorkoutDialog(
+            store = store,
+            date = d,
+            close = { swapping = false },
+            onChanged = {
+                pick.clear()
+                val updatedViews = exercisesFor(store.state, d).map { ExView(store.state, date, it) }
+                openKey = updatedViews.firstOrNull { it.done < planned(it.ex) }?.key ?: updatedViews.firstOrNull()?.key
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
